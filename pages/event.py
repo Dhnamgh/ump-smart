@@ -1705,6 +1705,9 @@ elif menu == "Đăng ký":
         elif opt == "Chiều (13:00 - 17:00)":
             st.session_state["input_start_time"] = time(13, 0)
             st.session_state["input_end_time"] = time(17, 0)
+        elif opt == "Nghỉ lễ (00:00 - 23:59)":
+            st.session_state["input_start_time"] = time(0, 0)
+            st.session_state["input_end_time"] = time(23, 59)
 
     if "input_start_time" not in st.session_state:
         st.session_state["input_start_time"] = time(7, 0)
@@ -1716,7 +1719,7 @@ elif menu == "Đăng ký":
         start_date = st.date_input("Ngày tổ chức", key="reg_start_date")
         session_opt = st.selectbox(
             "Khung giờ tổ chức mặc định", 
-            ["Sáng (07:00 - 11:00)", "Chiều (13:00 - 17:00)", "Tùy chọn giờ"], 
+            ["Sáng (07:00 - 11:00)", "Chiều (13:00 - 17:00)", "Nghỉ lễ (00:00 - 23:59)", "Tùy chọn giờ"], 
             key="reg_session_opt",
             on_change=on_change_session_opt
         )
@@ -1841,8 +1844,15 @@ elif menu == "Đăng ký":
             final_dvs_reg.append(bomon_to.strip())
         final_donvi_str = ", ".join(final_dvs_reg) if final_dvs_reg else "P. Hành chính Tổng hợp"
 
-        if not event_name or not final_donvi_str or not final_loc_preview or final_loc_preview == "Chưa xác định": 
-            st.error("Vui lòng nhập tối thiểu: Tên sự kiện, Đơn vị và Địa điểm.")
+        # Nhận diện ngày lễ qua khung giờ chọn HOẶC tên sự kiện chứa từ khóa nghỉ lễ
+        is_reg_holiday = (session_opt == "Nghỉ lễ (00:00 - 23:59)") or is_holiday_event(event_name)
+
+        # Nếu là ngày lễ thì không bắt buộc nhập Địa điểm (tự để trống nếu không chọn)
+        if is_reg_holiday and final_loc_preview == "Chưa xác định":
+            final_loc_preview = ""
+
+        if not event_name or not final_donvi_str or (not is_reg_holiday and (not final_loc_preview or final_loc_preview == "Chưa xác định")): 
+            st.error("Vui lòng nhập tối thiểu: Tên sự kiện, Đơn vị và Địa điểm (trừ ngày nghỉ lễ).")
         elif start_date > end_date:
             st.error("Ngày bắt đầu không được lớn hơn ngày kết thúc!")
         else:
@@ -1868,7 +1878,10 @@ elif menu == "Đăng ký":
                 is_full_day_span = (start_time.hour <= 8 and end_time.hour >= 16)
                 
                 while curr_loop_d <= end_date:
-                    if session_opt != "Tùy chọn giờ" and is_full_day_span:
+                    if is_reg_holiday:
+                        # Ngày lễ: mặc định 00:00 đến 23:59 và lặp lại cho từng ngày kéo dài
+                        auto_sessions.append((curr_loop_d, time(0, 0), time(23, 59)))
+                    elif session_opt != "Tùy chọn giờ" and is_full_day_span:
                         auto_sessions.append((curr_loop_d, time(7, 0), time(11, 0)))
                         auto_sessions.append((curr_loop_d, time(13, 0), time(17, 0)))
                     else:
