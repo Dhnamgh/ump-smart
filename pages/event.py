@@ -1776,23 +1776,45 @@ elif menu == "Đăng ký":
         st.markdown("**4. Thành phần Khác**")
         other_delegates_txt = st.text_input("Nhập đại biểu/khách mời khác (nếu có):", placeholder="VD: Đại diện Bộ Y tế, Ban Tổ chức, Tổ ANTT, Thư ký...")
 
-    with st.form("registration_form", clear_on_submit=True):
+    # ================= ĐƯA CHỌN ĐƠN VỊ & ĐỊA ĐIỂM RA NGOÀI FORM ĐỂ PHẢN HỒI TỨC THÌ =================
+    st.markdown('<div class="table-title">🏛️ Đơn vị tổ chức & Địa điểm</div>', unsafe_allow_html=True)
+    c_org1, c_org2 = st.columns(2)
+    with c_org1:
+        default_donvi_choice = ["P. Hành chính Tổng hợp"] if "P. Hành chính Tổng hợp" in DANH_MUC_DON_VI_LON else [DANH_MUC_DON_VI_LON[0]]
+        donvi_lon_list = st.multiselect(
+            "Đơn vị phụ trách/tổ chức (chọn một hoặc nhiều)", 
+            DANH_MUC_DON_VI_LON, 
+            default=default_donvi_choice,
+            key="reg_donvi_lon_multi"
+        )
+        bomon_to = st.text_input(
+            "Bộ môn / Tổ / Cơ sở / Đơn vị khác (nếu có)", 
+            placeholder="Ví dụ: Cơ sở 1, Bộ môn Dược lý, Tổ Lễ tân...",
+            key="reg_bomon_to"
+        )
+    with c_org2:
+        dia_diem_select_list = st.multiselect(
+            "Địa điểm tổ chức (chọn một hoặc nhiều)", 
+            DANH_MUC_DIA_DIEM_CO_DINH, 
+            default=["Phòng Hội thảo"],
+            key="reg_dia_diem_multi"
+        )
+        dia_diem_khac = ""
+        # Khi chọn "Khác", ô nhập này sẽ hiện ra NGAY LẬP TỨC
+        if "Khác" in dia_diem_select_list:
+            dia_diem_khac = st.text_input(
+                "✍️ Nhập địa điểm cụ thể khác (ngăn cách bằng dấu phẩy):", 
+                placeholder="Ví dụ: Phòng 402 nhà A, Trực tuyến Zoom...",
+                key="reg_dia_diem_khac"
+            )
+
+    # Tắt clear_on_submit=False để không bị mất dữ liệu đã gõ nếu nhập thiếu
+    with st.form("registration_form", clear_on_submit=False):
         f1, f2 = st.columns(2)
         with f1: 
             event_name = st.text_input("Tên sự kiện")
-            
-            # CHO PHÉP CHỌN > 1 ĐƠN VỊ PHỤ TRÁCH/TỔ CHỨC
-            default_donvi_choice = ["P. Hành chính Tổng hợp"] if "P. Hành chính Tổng hợp" in DANH_MUC_DON_VI_LON else [DANH_MUC_DON_VI_LON[0]]
-            donvi_lon_list = st.multiselect("Đơn vị phụ trách/tổ chức (chọn một hoặc nhiều)", DANH_MUC_DON_VI_LON, default=default_donvi_choice)
-            bomon_to = st.text_input("Bộ môn / Tổ / Cơ sở / Đơn vị khác (nếu có)", placeholder="Ví dụ: Cơ sở 1, Bộ môn Dược lý, Tổ Lễ tân...")
-            
-        with f2: 
-            dia_diem_select_list = st.multiselect("Địa điểm tổ chức (chọn một hoặc nhiều)", DANH_MUC_DIA_DIEM_CO_DINH, default=["Phòng Hội thảo"])
-            dia_diem_khac = ""
-            if "Khác" in dia_diem_select_list:
-                dia_diem_khac = st.text_input("Nhập địa điểm cụ thể khác (ngăn cách bằng dấu phẩy):", placeholder="Ví dụ: Phòng 402 nhà A, Trực tuyến Zoom...")
-            
             nguoi_phu_trach = st.text_input("Người phụ trách")
+        with f2: 
             nguoi_dang_ky = st.text_input("Người đăng ký")
             email = st.text_input("Email")
         
