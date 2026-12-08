@@ -13,3 +13,5 @@ streamlit-calendar
 firebase-admin
 gspread
 oauth2client
+pymupdf
+google-genai
