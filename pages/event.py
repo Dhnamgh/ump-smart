@@ -2221,22 +2221,62 @@ elif menu in ["Báo cáo", "Cảnh báo", "Hỗ trợ", "Truy vấn AI"]:
             show_table_with_download(f"⬇️ Bảng kê tổng hợp tiến độ hỗ trợ ({label})", disp_table, f"ht_{period}.xlsx", compact=True)
 
     elif menu == "Truy vấn AI":
-        st.markdown('<div class="table-title">🧠 Truy vấn AI</div>', unsafe_allow_html=True)
-        q = st.text_input("Gõ câu hỏi (tuần/tháng/hỗ trợ):")
+        st.markdown('<div class="table-title">🧠 Trợ lý AI Tra cứu & Tổng hợp Lịch sự kiện</div>', unsafe_allow_html=True)
+        q = st.text_input(
+            "Đặt câu hỏi tự nhiên về lịch sự kiện, địa điểm trống, đại biểu tham dự hoặc hạng mục hỗ trợ:",
+            placeholder="VD: Tuần này có sự kiện nào có Ban Giám hiệu dự? Hoặc: Phòng Hội thảo trống buổi nào tuần tới?"
+        )
         if q:
-            low = q.lower().strip()
-            digits = "".join([c for c in low if c.isdigit()])
-            if "tháng" in low and digits and 1 <= int(digits) <= 12:
-                t_m = int(digits)
-                df_m = df_f[pd.to_datetime(df_f["start"], errors="coerce").dt.month == t_m]
-                show_table_with_download(f"KQ AI Tháng {t_m}", build_approval_summary_table(df_m), f"ai_thang_{t_m}.xlsx", compact=True)
-            elif "tuần" in low or "tháng" in low:
-                show_table_with_download("KQ AI", build_approval_summary_table(get_period_df(df_f, "Tuần" if "tuần" in low else "Tháng")[0]), "ai_sq.xlsx", compact=True)
-            elif "hỗ trợ" in low or "ht" in low:
-                supp_ap = keep_only_thong_nhat_for_calendar(df_f)
-                show_table_with_download("KQ AI Hỗ trợ", collapse_repeated_support_rows(build_support_table_with_status(supp_ap)), "ai_ht.xlsx", compact=True)
+            api_key = st.secrets.get("gemini", {}).get("api_key", "")
+            if not api_key:
+                st.warning("⚠️ Chưa có Gemini API Key trong Secrets. Hệ thống tạm dùng bộ lọc từ khóa cơ bản.")
+                low = q.lower().strip()
+                digits = "".join([c for c in low if c.isdigit()])
+                if "tháng" in low and digits and 1 <= int(digits) <= 12:
+                    t_m = int(digits)
+                    df_m = df_f[pd.to_datetime(df_f["start"], errors="coerce").dt.month == t_m]
+                    show_table_with_download(f"KQ Tháng {t_m}", build_approval_summary_table(df_m), f"ai_thang_{t_m}.xlsx", compact=True)
+                elif "tuần" in low or "tháng" in low:
+                    show_table_with_download("KQ Tra cứu", build_approval_summary_table(get_period_df(df_f, "Tuần" if "tuần" in low else "Tháng")[0]), "ai_sq.xlsx", compact=True)
+                elif "hỗ trợ" in low or "ht" in low:
+                    supp_ap = keep_only_thong_nhat_for_calendar(df_f)
+                    show_table_with_download("KQ Hỗ trợ", collapse_repeated_support_rows(build_support_table_with_status(supp_ap)), "ai_ht.xlsx", compact=True)
             else:
-                st.warning("Thử lại với: tháng 7, tuần, tháng, hỗ trợ")
+                with st.spinner("🤖 AI đang phân tích dữ liệu lịch sự kiện..."):
+                    try:
+                        # Lọc dữ liệu gọn trong khoảng 30 ngày trước đến 90 ngày tới để AI xử lý nhanh và chính xác
+                        now_dt = datetime.now()
+                        df_ctx = df_f[
+                            (df_f["start"] >= (now_dt - timedelta(days=30))) &
+                            (df_f["start"] <= (now_dt + timedelta(days=90)))
+                        ].copy()
+
+                        cols_ctx = ["item_id", "event", "donvi", "start", "end", "location", "thanh_phan", "support", "approval_opinion"]
+                        avail_cols = [c for c in cols_ctx if c in df_ctx.columns]
+                        records_text = df_ctx[avail_cols].to_json(orient="records", force_ascii=False, date_format="iso")
+
+                        prompt = f"""
+                        Bạn là trợ lý điều hành lịch công tác tại Đại học Y Dược TPHCM (UMP).
+                        Thời điểm hiện tại là: {now_dt.strftime('%A, %d/%m/%Y %H:%M')}.
+                        Dưới đây là dữ liệu danh sách sự kiện (định dạng JSON):
+                        {records_text}
+
+                        Hãy trả lời chính xác, ngắn gọn, có cấu trúc bảng hoặc gạch đầu dòng rõ ràng cho câu hỏi sau của người dùng:
+                        "{q}"
+
+                        Lưu ý:
+                        - Chỉ dựa vào dữ liệu được cung cấp, không tự bịa thêm sự kiện.
+                        - Phân biệt rõ trạng thái phê duyệt ("Thống nhất" là đã duyệt chính thức, trống là đang chờ duyệt).
+                        - Nếu người dùng hỏi địa điểm trống, hãy đối chiếu các khung giờ đã có lịch đặt tại địa điểm đó để suy ra các buổi còn trống.
+                        """
+                        client = genai.Client(api_key=api_key)
+                        res = client.models.generate_content(
+                            model="gemini-2.5-flash",
+                            contents=prompt
+                        )
+                        st.markdown(res.text)
+                    except Exception as e:
+                        st.error(f"Lỗi khi gọi Gemini AI: {e}")
 
 # --- PHÊ DUYỆT ---
 elif menu == "Phê duyệt":
