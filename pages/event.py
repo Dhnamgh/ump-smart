@@ -2272,7 +2272,7 @@ elif menu in ["Báo cáo", "Cảnh báo", "Hỗ trợ", "Truy vấn AI"]:
                         """
                         client = genai.Client(api_key=api_key)
                         res = client.models.generate_content(
-                            model="gemini-2.5-flash",
+                            model="gemini-3.5-flash-lite",
                             contents=prompt
                         )
                         st.markdown(res.text)
