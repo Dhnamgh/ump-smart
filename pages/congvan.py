@@ -352,40 +352,32 @@ Trân trọng.
 # 5. XÁC THỰC TRUY CẬP & SIDEBAR ĐIỀU HƯỚNG
 # ==============================================================================
 def check_vanban_auth(require_leader=False) -> bool:
-    # Nếu đã đăng nhập Admin từ trang Sự kiện thì tự động có đủ quyền
     if st.session_state.get("admin_logged_in", False):
-        st.session_state["vb_leader_logged_in"] = True
-        st.session_state["vb_cv_logged_in"] = True
         return True
 
     if require_leader:
-        if st.session_state.get("vb_leader_logged_in", False):
-            return True
-        st.warning("🔒 Khu vực này dành cho **Lãnh đạo Phòng Hành chính Tổng hợp (Trưởng/Phó)** phân công công việc.")
-        pwd = st.text_input("Nhập mật khẩu Lãnh đạo phòng:", type="password", key="pwd_vb_leader")
-        if st.button("Đăng nhập Lãnh đạo phòng", key="btn_vb_leader"):
-            secret_ld = st.secrets.get("van_ban", {}).get("lanh_dao_password", "")
-            secret_adm = st.secrets.get("admin", {}).get("password", "")
-            if pwd and (pwd == secret_ld or pwd == secret_adm):
-                st.session_state["vb_leader_logged_in"] = True
-                st.session_state["vb_cv_logged_in"] = True
+        st.warning("🔒 Khu vực này dành cho **Lãnh đạo Phòng (Admin)** phân công công việc.")
+        pwd = st.text_input("Nhập mật khẩu Admin:", type="password", key="pwd_vb_leader")
+        if st.button("Đăng nhập Admin", key="btn_vb_leader"):
+            if pwd and pwd == st.secrets.get("admin", {}).get("password", ""):
+                st.session_state["admin_logged_in"] = True
                 st.rerun()
             else:
-                st.error("Mật khẩu không chính xác!")
+                st.error("Mật khẩu Admin không chính xác!")
         return False
     else:
-        if st.session_state.get("vb_cv_logged_in", False) or st.session_state.get("user_logged_in", False):
+        if st.session_state.get("user_logged_in", False):
             return True
-        st.warning("🔒 Vui lòng nhập mật khẩu phân hệ **Công văn đến** để tiếp tục.")
-        pwd = st.text_input("Nhập mật khẩu truy cập:", type="password", key="pwd_vb_cv")
+        st.warning("🔒 Vui lòng nhập mật khẩu **User** để tiếp tục.")
+        pwd = st.text_input("Nhập mật khẩu User:", type="password", key="pwd_vb_cv")
         if st.button("Xác nhận truy cập", key="btn_vb_cv"):
-            secret_cv = st.secrets.get("van_ban", {}).get("chuyen_vien_password", "")
-            secret_ld = st.secrets.get("van_ban", {}).get("lanh_dao_password", "")
             secret_usr = st.secrets.get("user", {}).get("password", "")
-            if pwd and pwd in [secret_cv, secret_ld, secret_usr]:
-                st.session_state["vb_cv_logged_in"] = True
-                if pwd == secret_ld:
-                    st.session_state["vb_leader_logged_in"] = True
+            secret_adm = st.secrets.get("admin", {}).get("password", "")
+            if pwd and pwd == secret_adm:
+                st.session_state["admin_logged_in"] = True
+                st.rerun()
+            elif pwd and pwd == secret_usr:
+                st.session_state["user_logged_in"] = True
                 st.rerun()
             else:
                 st.error("Mật khẩu không chính xác!")
