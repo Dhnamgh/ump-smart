@@ -150,7 +150,10 @@ def clean_text(val):
 def norm_name(s: str) -> str:
     s = unicodedata.normalize("NFC", clean_text(s)).lower()
     return " ".join(s.split())
-
+def has_hc_or_hcth(text: str) -> bool:
+    """Nhận diện chính xác viết tắt HC, P.HC, HCTH, P.HCTH (không nhầm với từ khác)."""
+    t = unicodedata.normalize("NFC", clean_text(text)).lower()
+    return bool(re.search(r"(?<![a-zà-ỹ])(p\.\s*)?hc(th)?(?![a-zà-ỹ])", t))
 def sort_staff_priority(df_staff: pd.DataFrame):
     """
     Sắp xếp danh sách ưu tiên cho ô chọn người tải lên:
