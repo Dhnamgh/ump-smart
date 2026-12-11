@@ -122,6 +122,7 @@ st.markdown("""
     <a href="./" target="_self" class="nav-btn active">Điểm danh</a>
     <a href="./event" target="_self" class="nav-btn">Sự kiện</a>
     <a href="./ogsm" target="_self" class="nav-btn">OGSM</a>
+    <a href="./congvan" target="_self" class="top-nav-btn">Công văn</a>
 </div>
 
 <!-- Tiêu đề Cỡ chữ 16 -->
