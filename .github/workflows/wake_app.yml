@@ -27,6 +27,9 @@ jobs:
 
           APP_URLS = [
               "https://ump-attendance.streamlit.app",
+              "https://ump-smart.streamlit.app/event",
+              "https://ump-smart.streamlit.app/congvan",
+              "https://ump-smart.streamlit.app/ogsm",
               "https://regression-myapp.streamlit.app",
               "https://font-converter.streamlit.app",
               "https://ump-smart.streamlit.app",
