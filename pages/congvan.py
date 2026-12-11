@@ -312,14 +312,14 @@ def analyze_pdf_with_gemini(pdf_bytes: bytes) -> dict:
 # ==============================================================================
 # 4. GỬI EMAIL THÔNG BÁO PHÂN CÔNG
 # ==============================================================================
-def send_assignment_email(to_emails: list, cv_info: dict) -> bool:
+def send_assignment_email(to_emails: list, cv_info: dict):
     valid_emails = [e.strip() for e in to_emails if e and "@" in e]
     if not valid_emails:
-        return False
+        return False, "Chuyên viên được chọn chưa có địa chỉ Email hợp lệ trong file Danh_sach_nhan_su_PHCTH.xlsx."
     try:
         cfg = st.secrets.get("email", {})
         if not cfg or "sender_email" not in cfg:
-            return False
+            return False, "Chưa cấu hình mục [email] trong Secrets."
         msg = MIMEMultipart()
         msg["From"] = cfg["sender_email"]
         msg["To"] = ", ".join(valid_emails)
@@ -334,19 +334,19 @@ Lãnh đạo Phòng Hành chính Tổng hợp vừa phân công Anh/Chị xử l
 - Thời hạn hoàn thành nội bộ: {cv_info.get('Hạn nội bộ phòng', '') or cv_info.get('Hạn hoàn thành CV', 'Theo tiến độ')}
 - Chuyên viên phối hợp: {cv_info.get('Chuyên viên phối hợp', 'Không')}
 
-Đề nghị Anh/Chị truy cập hệ thống Quản lý Công văn (https://ump-smart.streamlit.app/congvan) để tải file PDF gốc, xác nhận "Đã nhận thông tin" và cập nhật tiến độ xử lý.
+Đề nghị Anh/Chị truy cập hệ thống tại địa chỉ: https://dhnamgh.github.io/ump/ (vào mục Công văn) để tải file PDF gốc, xác nhận "Đã nhận thông tin" và cập nhật tiến độ xử lý.
 
 Trân trọng.
 """
         msg.attach(MIMEText(body, "plain", "utf-8"))
-        server = smtplib.SMTP(cfg["smtp_server"], cfg["smtp_port"])
+        server = smtplib.SMTP(cfg["smtp_server"], int(cfg["smtp_port"]))
         server.starttls()
         server.login(cfg["sender_email"], cfg["sender_password"])
         server.send_message(msg)
         server.quit()
-        return True
-    except Exception:
-        return False
+        return True, f"Đã gửi email tới: {', '.join(valid_emails)}"
+    except Exception as e:
+        return False, f"Lỗi gửi SMTP: {e}"
 
 # ==============================================================================
 # 5. XÁC THỰC TRUY CẬP & SIDEBAR ĐIỀU HƯỚNG
@@ -394,7 +394,11 @@ leader_names = leaders_df["Họ và tên"].tolist() if not leaders_df.empty else
 # Nhân sự tham gia xử lý công văn (loại trừ nhóm "Không tham gia công văn")
 cv_staff_df = df_staff[~df_staff["Nhóm phân công công văn"].str.contains("Không tham gia", case=False, na=False)].copy()
 staff_names = cv_staff_df["Họ và tên"].tolist()
-staff_email_map = dict(zip(cv_staff_df["Họ và tên"], cv_staff_df["Email (@ump.edu.vn)"]))
+email_col = next((c for c in cv_staff_df.columns if "email" in c.lower()), None)
+if email_col:
+    staff_email_map = dict(zip(cv_staff_df["Họ và tên"], cv_staff_df[email_col]))
+else:
+    staff_email_map = {}
 
 # Đếm số lượng công văn chờ phân công & đang xử lý để gắn badge trên Sidebar
 num_wait_assign = len(df_cv[
@@ -533,7 +537,13 @@ elif menu_cv.startswith("Lãnh đạo phân công"):
     st.markdown('<div class="table-title">👔 Lãnh đạo Phòng HCTH Phân công Chuyên viên phụ trách</div>', unsafe_allow_html=True)
 
     if "zalo_notify_box" in st.session_state:
-        st.success("✅ Đã phân công và gửi Email tự động thành công!")
+        st.success("✅ Đã lưu phân công thành công!")
+        if "mail_status_box" in st.session_state:
+            m_ok, m_msg = st.session_state.pop("mail_status_box")
+            if m_ok:
+                st.success(f"📧 {m_msg}")
+            else:
+                st.warning(f"⚠️ Chưa gửi được Email ({m_msg})")
         st.info("📋 **Tin nhắn mẫu để Lãnh đạo copy dán ngay vào nhóm Zalo Phòng HCTH:**")
         st.code(st.session_state.pop("zalo_notify_box"), language="text")
 
@@ -610,7 +620,7 @@ elif menu_cv.startswith("Lãnh đạo phân công"):
 
                                 if save_congvan_excel(df_cur):
                                     cv_payload = df_cur.loc[r_i].to_dict()
-                                    send_assignment_email(all_emails, cv_payload)
+                                    mail_ok, mail_msg = send_assignment_email(all_emails, cv_payload)
 
                                     zalo_msg = (
                                         f"📌 PHÂN CÔNG XỬ LÝ CÔNG VĂN ĐẾN (Số đến: {row['Số đến']} - {row['Số ký hiệu']})\n"
@@ -618,9 +628,10 @@ elif menu_cv.startswith("Lãnh đạo phân công"):
                                         f"- Yêu cầu: {row['Phân loại yêu cầu']} — {row['Nội dung cần thực hiện']}\n"
                                         f"- Chủ trì: {sel_main_cv}" + (f" | Phối hợp: {coop_str}" if coop_str else "") + "\n"
                                         f"- Thời hạn hoàn thành: {in_han_noi_bo.strip() or row['Hạn hoàn thành CV'] or 'Theo quy định'}\n"
-                                        f"👉 Đề nghị chuyên viên vào xác nhận và cập nhật tiến độ tại: https://ump-smart.streamlit.app/congvan"
+                                        f"👉 Đề nghị chuyên viên vào xác nhận và cập nhật tiến độ tại: https://dhnamgh.github.io/ump/"
                                     )
                                     st.session_state["zalo_notify_box"] = zalo_msg
+                                    st.session_state["mail_status_box"] = (mail_ok, mail_msg)
                                     st.rerun()
 
 # ==============================================================================
