@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+from google import genai
 from datetime import datetime, timedelta, time, date
 from streamlit_calendar import calendar
 import plotly.express as px
