@@ -15,7 +15,7 @@ from google import genai
 from google.genai import types
 
 # Cấu hình trang
-st.set_page_config(layout="wide", page_title="Quản lý Công văn đến - P.HCTH UMP")
+st.set_page_config(layout="wide", page_title="Quản lý Công văn - P.HCTH UMP")
 
 # ==============================================================================
 # 1. GIAO DIỆN & CSS ĐỒNG BỘ HỆ THỐNG UMP
@@ -103,7 +103,7 @@ section[data-testid="stSidebar"] div[role="radiogroup"] label p {
 </div>
 
 <div style="font-size: 16px; font-weight: 700; color: #1f2937; margin: 4px 0 14px 0; text-transform: uppercase; letter-spacing: 0.5px;">
-    HỆ THỐNG TIẾP NHẬN & ĐIỀU HÀNH CÔNG VĂN ĐẾN - P.HCTH
+    HỆ THỐNG QUẢN LÝ & ĐIỀU HÀNH CÔNG VĂN - P.HCTH
 </div>
 """, unsafe_allow_html=True)
 
@@ -111,10 +111,16 @@ section[data-testid="stSidebar"] div[role="radiogroup"] label p {
 # 2. CẤU HÌNH ONEDRIVE, CỘT DỮ LIỆU & SẮP XẾP NHÂN SỰ
 # ==============================================================================
 PORTAL_URL = "https://dhnamgh.github.io/ump/"
-EXCEL_CV_PATH = "OGSM/EVENT/Quan_ly_cong_van.xlsx"
 EXCEL_STAFF_PATH = "OGSM/EVENT/Danh_sach_nhan_su_PHCTH.xlsx"
+
+# Đường dẫn Công văn đến
+EXCEL_CV_PATH = "OGSM/EVENT/Quan_ly_cong_van.xlsx"
 PDF_FOLDER_PATH = "OGSM/EVENT/PDF_CONGVAN"
 PRODUCT_FOLDER_PATH = "OGSM/EVENT/SAN_PHAM_CONGVAN"
+
+# Đường dẫn Công văn đi (Soạn thảo & Phê duyệt nội bộ)
+EXCEL_CV_DI_PATH = "OGSM/EVENT/Quan_ly_cong_van_di.xlsx"
+DRAFT_CV_DI_FOLDER_PATH = "OGSM/EVENT/DU_THAO_CONGVAN_DI"
 
 CV_COLUMNS = [
     "ID",
@@ -124,6 +130,7 @@ CV_COLUMNS = [
     "Cơ quan ban hành",
     "Trích yếu nội dung",
     "Đầu mối BGH phê duyệt",
+    "Đơn vị phối hợp / Nhận biết",
     "Phân loại yêu cầu",
     "Nội dung cần thực hiện",
     "Hạn hoàn thành CV",
@@ -141,6 +148,25 @@ CV_COLUMNS = [
     "Thời gian cập nhật"
 ]
 
+CV_DI_COLUMNS = [
+    "ID",
+    "Loại văn bản",
+    "Tiêu đề / Trích yếu dự thảo",
+    "Nội dung chỉ đạo soạn thảo",
+    "Hạn hoàn thành",
+    "Lãnh đạo giao việc",
+    "Chuyên viên chủ trì",
+    "Chuyên viên phối hợp",
+    "Email chuyên viên",
+    "File tài liệu giao việc",
+    "Trạng thái xử lý",
+    "Báo cáo của chuyên viên",
+    "File dự thảo nộp",
+    "Hướng xử lý tiếp theo",
+    "Ý kiến chỉ đạo của Lãnh đạo",
+    "Thời gian cập nhật"
+]
+
 def clean_text(val):
     if val is None or pd.isna(val):
         return ""
@@ -150,13 +176,15 @@ def clean_text(val):
 def norm_name(s: str) -> str:
     s = unicodedata.normalize("NFC", clean_text(s)).lower()
     return " ".join(s.split())
+
 def has_hc_or_hcth(text: str) -> bool:
     """Nhận diện chính xác viết tắt HC, P.HC, HCTH, P.HCTH (không nhầm với từ khác)."""
     t = unicodedata.normalize("NFC", clean_text(text)).lower()
     return bool(re.search(r"(?<![a-zà-ỹ])(p\.\s*)?hc(th)?(?![a-zà-ỹ])", t))
+
 def sort_staff_priority(df_staff: pd.DataFrame):
     """
-    Sắp xếp danh sách ưu tiên cho ô chọn người tải lên:
+    Sắp xếp danh sách ưu tiên:
     1. Nhóm tiếp nhận ưu tiên: Trần Thị Hà (mặc định), Nguyễn Thị Thùy Dương, Nguyễn Thị Thoan, Phan Thị Đức Hữu, Lê Phương Thùy
     2. Các chuyên viên còn lại
     3. Lãnh đạo phòng (Trưởng/Phó) ở cuối danh sách
@@ -166,7 +194,7 @@ def sort_staff_priority(df_staff: pd.DataFrame):
         "nguyễn thị thùy dương",
         "nguyễn thị thoan",
         "phan thị đức hữu",
-        "phương thùy",  # Khớp cả "Lê Phương Thùy" và "Lê Đình Phương Thùy"
+        "phương thùy",
     ]
 
     all_records = df_staff.to_dict("records")
@@ -195,7 +223,6 @@ def sort_staff_priority(df_staff: pd.DataFrame):
         else:
             regular_cv_list.append(name_raw)
 
-    # Nếu chưa có trong Excel thì vẫn chèn tên mặc định để không bị thiếu
     fallback_names = [
         "Trần Thị Hà",
         "Nguyễn Thị Thùy Dương",
@@ -240,35 +267,35 @@ def load_staff_directory():
         st.error(f"Lỗi đọc danh sách nhân sự từ OneDrive: {e}")
     return pd.DataFrame(columns=["STT", "Họ và tên", "Chức vụ / Vai trò", "Email (@ump.edu.vn)", "Nhóm phân công công văn", "Ghi chú"])
 
-def read_congvan_excel() -> pd.DataFrame:
+def read_excel_onedrive(file_path: str, required_cols: list, save_fn) -> pd.DataFrame:
     try:
         token = get_azure_token()
-        url = get_drive_url(EXCEL_CV_PATH)
+        url = get_drive_url(file_path)
         headers = {"Authorization": f"Bearer {token}"}
         res = requests.get(url, headers=headers)
         if res.status_code == 200:
             df = pd.read_excel(BytesIO(res.content))
-            for col in CV_COLUMNS:
+            for col in required_cols:
                 if col not in df.columns:
                     df[col] = ""
             for col in df.columns:
                 df[col] = df[col].apply(clean_text)
             return df
         elif res.status_code == 404:
-            df_empty = pd.DataFrame(columns=CV_COLUMNS)
-            save_congvan_excel(df_empty)
+            df_empty = pd.DataFrame(columns=required_cols)
+            save_fn(df_empty)
             return df_empty
         else:
-            st.error(f"Lỗi đọc dữ liệu công văn ({res.status_code}): {res.text}")
-            return pd.DataFrame(columns=CV_COLUMNS)
+            st.error(f"Lỗi đọc dữ liệu ({res.status_code}): {res.text}")
+            return pd.DataFrame(columns=required_cols)
     except Exception as e:
         st.error(f"Lỗi kết nối OneDrive: {e}")
-        return pd.DataFrame(columns=CV_COLUMNS)
+        return pd.DataFrame(columns=required_cols)
 
-def save_congvan_excel(df: pd.DataFrame) -> bool:
+def save_excel_onedrive(df: pd.DataFrame, file_path: str) -> bool:
     try:
         token = get_azure_token()
-        url = get_drive_url(EXCEL_CV_PATH)
+        url = get_drive_url(file_path)
         output = BytesIO()
         with pd.ExcelWriter(output, engine="openpyxl") as writer:
             df.to_excel(writer, index=False)
@@ -281,7 +308,7 @@ def save_congvan_excel(df: pd.DataFrame) -> bool:
             st.cache_data.clear()
             return True
         elif res.status_code == 423:
-            st.error("⚠️ File Excel công văn đang mở trên trình duyệt/máy tính nên bị khóa! Hãy đóng tab Excel rồi thử lại.")
+            st.error("⚠️ File Excel đang mở trên trình duyệt/máy tính nên bị khóa! Hãy đóng tab Excel rồi thử lại.")
             return False
         else:
             st.error(f"❌ Lỗi lưu dữ liệu OneDrive ({res.status_code}): {res.text}")
@@ -289,6 +316,18 @@ def save_congvan_excel(df: pd.DataFrame) -> bool:
     except Exception as e:
         st.error(f"❌ Lỗi ghi file: {e}")
         return False
+
+def save_congvan_excel(df: pd.DataFrame) -> bool:
+    return save_excel_onedrive(df, EXCEL_CV_PATH)
+
+def read_congvan_excel() -> pd.DataFrame:
+    return read_excel_onedrive(EXCEL_CV_PATH, CV_COLUMNS, save_congvan_excel)
+
+def save_cv_di_excel(df: pd.DataFrame) -> bool:
+    return save_excel_onedrive(df, EXCEL_CV_DI_PATH)
+
+def read_cv_di_excel() -> pd.DataFrame:
+    return read_excel_onedrive(EXCEL_CV_DI_PATH, CV_DI_COLUMNS, save_cv_di_excel)
 
 def upload_file_to_onedrive(file_bytes: bytes, folder_path: str, stored_filename: str, content_type="application/octet-stream") -> bool:
     try:
@@ -344,7 +383,8 @@ def analyze_pdf_with_gemini(pdf_bytes: bytes) -> dict:
           "so_ky_hieu": "Số và ký hiệu văn bản (ví dụ: 8569/BYT-VPB)",
           "co_quan_ban_hanh": "Tên cơ quan ban hành văn bản (ví dụ: Bộ Y tế, Quỹ Phòng bệnh...)",
           "trich_yeu": "Tóm tắt ngắn gọn trích yếu nội dung chính của công văn",
-          "dau_moi_bgh": "Đọc phần bút phê viết tay ở mục 'Chuyển:' trên dấu công văn đến. Nếu có chữ P.HCTH hoặc HCTH ghi rõ 'P.HCTH (đầu mối)', nếu ghi đơn vị khác thì ghi tên đơn vị đó",
+          "dau_moi_bgh": "Đọc đơn vị được BGH phê làm ĐẦU MỐI chính (ví dụ: P.HCTH, HC, Phòng QTCSVC...)",
+          "don_vi_phoi_hop": "Đọc các đơn vị khác (không phải đầu mối) được BGH phê chuyển phối hợp hoặc đánh dấu trên dấu công văn đến (nếu không có thì để trống chuỗi rỗng)",
           "phan_loai_yeu_cau": "Chọn 1 trong 4 nhóm: 'Lập Kế hoạch / Tổ chức', 'Lập Báo cáo tổng hợp', 'Ký xác nhận / Tiếp nhận tài liệu', 'Gửi đơn vị để biết / Lưu'",
           "noi_dung_can_lam": "Nêu rõ cụ thể phải làm gì theo nội dung công văn",
           "han_hoan_thanh": "Thời hạn hoàn thành kế hoạch/báo cáo ghi trong công văn định dạng DD/MM/YYYY (nếu công văn không ghi hạn ngày cụ thể thì để trống chuỗi rỗng)"
@@ -388,7 +428,7 @@ def send_system_email(to_emails: list, subject: str, body: str):
         server.login(cfg["sender_email"], cfg["sender_password"])
         server.send_message(msg)
         server.quit()
-        return True, f"Đã gửi email tới: {', '.join(valid_emails)}"
+        return True, f"Từ {cfg['sender_email']} -> tới: {', '.join(valid_emails)}"
     except Exception as e:
         return False, f"Lỗi gửi SMTP: {e}"
 
@@ -430,250 +470,284 @@ def check_vanban_auth(require_leader=False) -> bool:
                 st.error("Mật khẩu không chính xác!")
         return False
 
-# Nạp dữ liệu nhân sự và công văn
+# ==============================================================================
+# 6. NẠP DỮ LIỆU & CHỌN PHÂN HỆ (CÔNG VĂN ĐẾN / CÔNG VĂN ĐI)
+# ==============================================================================
 df_staff = load_staff_directory()
-df_cv = read_congvan_excel()
-
 uploader_names, leader_names_from_excel = sort_staff_priority(df_staff)
 leader_names = leader_names_from_excel if leader_names_from_excel else ["Trưởng phòng P.HCTH", "Phó Trưởng phòng P.HCTH"]
 
 email_col = next((c for c in df_staff.columns if "email" in c.lower()), None)
 staff_email_map = dict(zip(df_staff["Họ và tên"], df_staff[email_col])) if email_col else {}
 
-# Đếm số lượng công văn theo từng trạng thái để gắn badge trên Sidebar
-num_wait_assign = len(df_cv[
-    (df_cv["Đầu mối BGH phê duyệt"].str.contains("HCTH", case=False, na=False)) &
-    (df_cv["Chuyên viên chủ trì"] == "")
-]) if not df_cv.empty else 0
-
-num_wait_approve = len(df_cv[
-    (df_cv["Trạng thái xử lý"] == "Chờ Lãnh đạo duyệt")
-]) if not df_cv.empty else 0
-
-num_cv_working = len(df_cv[
-    (df_cv["Trạng thái xử lý"].isin(["Chờ chuyên viên nhận", "Đã nhận thông tin", "Đang xử lý", "Yêu cầu chỉnh sửa lại"]))
-]) if not df_cv.empty else 0
-
-total_ld_badge = num_wait_assign + num_wait_approve
-lbl_lanh_dao = f"Lãnh đạo điều hành 🔴 {total_ld_badge}" if total_ld_badge > 0 else "Lãnh đạo điều hành"
-lbl_chuyen_vien = f"Tiến độ & Báo cáo CV 🟡 {num_cv_working}" if num_cv_working > 0 else "Tiến độ & Báo cáo CV"
-
-menu_cv = st.sidebar.radio(
-    "Chức năng Công văn",
-    ["📥 Tiếp nhận & AI đọc CV", lbl_lanh_dao, lbl_chuyen_vien, "📊 Tra cứu & Thống kê"],
-    label_visibility="collapsed"
+cv_mode = st.sidebar.radio(
+    "Chọn phân hệ Công văn",
+    ["📥 Công văn đến", "📤 Công văn đi (Soạn & Duyệt)"],
+    label_visibility="collapsed",
+    key="cv_main_mode_radio"
 )
+st.sidebar.markdown("---")
 
-if st.sidebar.button("🔄 Làm mới danh sách nhân sự"):
-    st.cache_data.clear()
-    st.rerun()
+# ##############################################################################
+# PHÂN HỆ A: CÔNG VĂN ĐẾN
+# ##############################################################################
+if cv_mode == "📥 Công văn đến":
+    df_cv = read_congvan_excel()
 
-# ==============================================================================
-# TAB 1: TIẾP NHẬN CÔNG VĂN & AI TỰ ĐỘNG BÓC TÁCH
-# ==============================================================================
-if menu_cv == "📥 Tiếp nhận & AI đọc CV":
-    if not check_vanban_auth(require_leader=False):
-        st.stop()
+    # Lọc các công văn có HC hoặc HCTH ở Đầu mối BGH phê duyệt HOẶC Đơn vị phối hợp / Nhận biết
+    def get_pending_assign_df(df_in: pd.DataFrame) -> pd.DataFrame:
+        if df_in.empty:
+            return pd.DataFrame()
+        cond_hc = df_in.apply(
+            lambda r: has_hc_or_hcth(r.get("Đầu mối BGH phê duyệt", "")) or has_hc_or_hcth(r.get("Đơn vị phối hợp / Nhận biết", "")),
+            axis=1
+        )
+        return df_in[cond_hc & (df_in["Chuyên viên chủ trì"] == "")].copy()
 
-    st.markdown('<div class="table-title">📥 Tải lên Công văn đến (PDF) — AI tự động nhận diện bút phê BGH & hạn xử lý</div>', unsafe_allow_html=True)
+    pending_assign_df_global = get_pending_assign_df(df_cv)
+    num_wait_assign = len(pending_assign_df_global)
 
-    uploaded_pdf = st.file_uploader("Chọn file PDF công văn đến (đã có dấu đến và bút phê BGH):", type=["pdf"])
+    num_wait_approve = len(df_cv[
+        (df_cv["Trạng thái xử lý"] == "Chờ Lãnh đạo duyệt")
+    ]) if not df_cv.empty else 0
 
-    if uploaded_pdf is not None:
-        file_bytes = uploaded_pdf.getvalue()
-        file_key = f"ai_parsed_{uploaded_pdf.name}_{len(file_bytes)}"
+    num_cv_working = len(df_cv[
+        (df_cv["Trạng thái xử lý"].isin(["Chờ chuyên viên nhận", "Đã nhận thông tin", "Đang xử lý", "Yêu cầu chỉnh sửa lại"]))
+    ]) if not df_cv.empty else 0
 
-        if file_key not in st.session_state:
-            with st.spinner("🤖 AI Vision đang đọc dấu công văn đến, bút phê viết tay của BGH và thời hạn báo cáo..."):
-                parsed = analyze_pdf_with_gemini(file_bytes)
-                st.session_state[file_key] = parsed
+    total_ld_badge = num_wait_assign + num_wait_approve
+    lbl_lanh_dao = f"Lãnh đạo điều hành 🔴 {total_ld_badge}" if total_ld_badge > 0 else "Lãnh đạo điều hành"
+    lbl_chuyen_vien = f"Tiến độ & Báo cáo CV 🟡 {num_cv_working}" if num_cv_working > 0 else "Tiến độ & Báo cáo CV"
 
-        ai_data = st.session_state.get(file_key, {})
-        if ai_data:
-            st.success("✅ AI đã đọc xong nội dung công văn! Vui lòng kiểm tra nhanh các thông tin bên dưới trước khi lưu:")
+    menu_cv = st.sidebar.radio(
+        "Chức năng Công văn đến",
+        ["📥 Tiếp nhận & AI đọc CV", lbl_lanh_dao, lbl_chuyen_vien, "📊 Tra cứu & Thống kê"],
+        label_visibility="collapsed",
+        key="menu_cv_den"
+    )
 
-        with st.form("form_save_congvan", clear_on_submit=True):
-            c1, c2, c3 = st.columns(3)
-            with c1:
-                in_so_den = st.text_input("Số đến:", value=clean_text(ai_data.get("so_den", "")))
-                in_so_ky_hieu = st.text_input("Số ký hiệu văn bản:", value=clean_text(ai_data.get("so_ky_hieu", "")))
-            with c2:
-                in_ngay_den = st.text_input("Ngày đến (DD/MM/YYYY):", value=clean_text(ai_data.get("ngay_den", datetime.now().strftime("%d/%m/%Y"))))
-                in_co_quan = st.text_input("Cơ quan ban hành:", value=clean_text(ai_data.get("co_quan_ban_hanh", "")))
-            with c3:
-                in_dau_moi = st.text_input("Đầu mối BGH phê duyệt:", value=clean_text(ai_data.get("dau_moi_bgh", "P.HCTH (đầu mối)")))
-                in_han_cv = st.text_input("Hạn hoàn thành theo CV (DD/MM/YYYY):", value=clean_text(ai_data.get("han_hoan_thanh", "")), placeholder="Để trống nếu không có hạn ngày")
+    if st.sidebar.button("🔄 Làm mới danh sách nhân sự", key="btn_refresh_staff_den"):
+        st.cache_data.clear()
+        st.rerun()
 
-            in_trich_yeu = st.text_area("Trích yếu nội dung công văn:", value=clean_text(ai_data.get("trich_yeu", "")), height=70)
+    # --------------------------------------------------------------------------
+    # TAB 1 (CV ĐẾN): TIẾP NHẬN CÔNG VĂN & AI TỰ ĐỘNG BÓC TÁCH
+    # --------------------------------------------------------------------------
+    if menu_cv == "📥 Tiếp nhận & AI đọc CV":
+        if not check_vanban_auth(require_leader=False):
+            st.stop()
 
-            loai_options = [
-                "Lập Kế hoạch / Tổ chức",
-                "Lập Báo cáo tổng hợp",
-                "Ký xác nhận / Tiếp nhận tài liệu",
-                "Gửi đơn vị để biết / Lưu"
-            ]
-            ai_loai = clean_text(ai_data.get("phan_loai_yeu_cau", ""))
-            default_loai_idx = loai_options.index(ai_loai) if ai_loai in loai_options else 0
+        st.markdown('<div class="table-title">📥 Tải lên Công văn đến (PDF) — AI tự động nhận diện bút phê BGH & hạn xử lý</div>', unsafe_allow_html=True)
 
-            c_act1, c_act2 = st.columns([1.2, 1.8])
-            with c_act1:
-                in_phan_loai = st.selectbox("Phân loại hành động:", loai_options, index=default_loai_idx)
-                # Mặc định index=0 là Trần Thị Hà, tiếp theo là 4 chuyên viên thường trực
-                in_nguoi_tai = st.selectbox("Chuyên viên tiếp nhận tải lên:", uploader_names, index=0)
-            with c_act2:
-                in_noi_dung_lam = st.text_area(
-                    "Nội dung cụ thể phải thực hiện (kế hoạch, báo cáo hay xác nhận...):",
-                    value=clean_text(ai_data.get("noi_dung_can_lam", "")),
-                    height=105
-                )
+        uploaded_pdf = st.file_uploader("Chọn file PDF công văn đến (đã có dấu đến và bút phê BGH):", type=["pdf"])
 
-            submitted_cv = st.form_submit_button("💾 Lưu Công văn lên hệ thống", type="primary")
+        if uploaded_pdf is not None:
+            file_bytes = uploaded_pdf.getvalue()
+            file_key = f"ai_parsed_{uploaded_pdf.name}_{len(file_bytes)}"
 
-            if submitted_cv:
-                if not in_trich_yeu.strip():
-                    st.error("Vui lòng nhập Trích yếu nội dung công văn.")
-                else:
-                    with st.spinner("Đang lưu file PDF gốc và ghi dữ liệu lên OneDrive..."):
-                        df_cur = read_congvan_excel()
-                        valid_ids = pd.to_numeric(df_cur["ID"], errors="coerce").dropna()
-                        next_id = int(valid_ids.max() + 1) if not valid_ids.empty else 1
+            if file_key not in st.session_state:
+                with st.spinner("🤖 AI Vision đang đọc dấu công văn đến, bút phê viết tay của BGH và thời hạn báo cáo..."):
+                    parsed = analyze_pdf_with_gemini(file_bytes)
+                    st.session_state[file_key] = parsed
 
-                        safe_so_den = re.sub(r"[^a-zA-Z0-9_-]", "", in_so_den) or str(next_id)
-                        stored_pdf_name = f"CV_{safe_so_den}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
-                        upload_file_to_onedrive(file_bytes, PDF_FOLDER_PATH, stored_pdf_name, "application/pdf")
+            ai_data = st.session_state.get(file_key, {})
+            if ai_data:
+                st.success("✅ AI đã đọc xong nội dung công văn! Vui lòng kiểm tra nhanh các thông tin bên dưới trước khi lưu:")
 
-                        is_hcth = "hcth" in in_dau_moi.lower()
-                        init_status = "Chờ Lãnh đạo phòng phân công" if is_hcth else "Chuyển đơn vị khác chủ trì"
+            with st.form("form_save_congvan", clear_on_submit=True):
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    in_so_den = st.text_input("Số đến:", value=clean_text(ai_data.get("so_den", "")))
+                    in_so_ky_hieu = st.text_input("Số ký hiệu văn bản:", value=clean_text(ai_data.get("so_ky_hieu", "")))
+                    in_han_cv = st.text_input("Hạn hoàn thành theo CV (DD/MM/YYYY):", value=clean_text(ai_data.get("han_hoan_thanh", "")), placeholder="Để trống nếu không có hạn ngày")
+                with c2:
+                    in_ngay_den = st.text_input("Ngày đến (DD/MM/YYYY):", value=clean_text(ai_data.get("ngay_den", datetime.now().strftime("%d/%m/%Y"))))
+                    in_co_quan = st.text_input("Cơ quan ban hành:", value=clean_text(ai_data.get("co_quan_ban_hanh", "")))
+                with c3:
+                    in_dau_moi = st.text_input("Đầu mối BGH phê duyệt:", value=clean_text(ai_data.get("dau_moi_bgh", "P.HCTH (đầu mối)")))
+                    in_don_vi_phoi_hop = st.text_input(
+                        "Đơn vị khác (phối hợp / nhận biết):",
+                        value=clean_text(ai_data.get("don_vi_phoi_hop", "")),
+                        placeholder="Ghi HC / HCTH nếu BGH phê phối hợp..."
+                    )
 
-                        new_record = {
-                            "ID": str(next_id),
-                            "Số đến": in_so_den.strip(),
-                            "Ngày đến": in_ngay_den.strip(),
-                            "Số ký hiệu": in_so_ky_hieu.strip(),
-                            "Cơ quan ban hành": in_co_quan.strip(),
-                            "Trích yếu nội dung": in_trich_yeu.strip(),
-                            "Đầu mối BGH phê duyệt": in_dau_moi.strip(),
-                            "Phân loại yêu cầu": in_phan_loai,
-                            "Nội dung cần thực hiện": in_noi_dung_lam.strip(),
-                            "Hạn hoàn thành CV": in_han_cv.strip(),
-                            "Hạn nội bộ phòng": "",
-                            "Lãnh đạo phân công": "",
-                            "Chuyên viên chủ trì": "",
-                            "Chuyên viên phối hợp": "",
-                            "Email chuyên viên": "",
-                            "Trạng thái xử lý": init_status,
-                            "Ghi chú tiến độ": "",
-                            "File sản phẩm CV": "",
-                            "Ý kiến duyệt của Lãnh đạo": "",
-                            "Tên file PDF": stored_pdf_name,
-                            "Người tải lên": in_nguoi_tai,
-                            "Thời gian cập nhật": datetime.now().strftime("%d/%m/%Y %H:%M")
-                        }
+                in_trich_yeu = st.text_area("Trích yếu nội dung công văn:", value=clean_text(ai_data.get("trich_yeu", "")), height=70)
 
-                        df_updated = pd.concat([df_cur, pd.DataFrame([new_record])], ignore_index=True)
-                        if save_congvan_excel(df_updated):
-                            st.session_state.pop(file_key, None)
-                            st.success(f"🎉 Đã lưu công văn đến số {in_so_den} thành công! Chuyển sang tab 'Lãnh đạo điều hành' để giao chuyên viên.")
+                loai_options = [
+                    "Lập Kế hoạch / Tổ chức",
+                    "Lập Báo cáo tổng hợp",
+                    "Ký xác nhận / Tiếp nhận tài liệu",
+                    "Gửi đơn vị để biết / Lưu"
+                ]
+                ai_loai = clean_text(ai_data.get("phan_loai_yeu_cau", ""))
+                default_loai_idx = loai_options.index(ai_loai) if ai_loai in loai_options else 0
 
-# ==============================================================================
-# TAB 2: LÃNH ĐẠO ĐIỀU HÀNH (1. PHÂN CÔNG MỚI  &  2. DUYỆT BÁO CÁO / SẢN PHẨM CV)
-# ==============================================================================
-elif menu_cv.startswith("Lãnh đạo điều hành"):
-    if not check_vanban_auth(require_leader=True):
-        st.stop()
+                c_act1, c_act2 = st.columns([1.2, 1.8])
+                with c_act1:
+                    in_phan_loai = st.selectbox("Phân loại hành động:", loai_options, index=default_loai_idx)
+                    in_nguoi_tai = st.selectbox("Chuyên viên tiếp nhận tải lên:", uploader_names, index=0)
+                with c_act2:
+                    in_noi_dung_lam = st.text_area(
+                        "Nội dung cụ thể phải thực hiện (kế hoạch, báo cáo hay xác nhận...):",
+                        value=clean_text(ai_data.get("noi_dung_can_lam", "")),
+                        height=105
+                    )
 
-    if "ld_action_banner" in st.session_state:
-        b_info = st.session_state.pop("ld_action_banner")
-        st.success(b_info["title"])
-        if b_info.get("mail_ok"):
-            st.success(f"📧 {b_info['mail_msg']}")
-        elif b_info.get("mail_msg"):
-            st.warning(f"⚠️ {b_info['mail_msg']}")
-        if b_info.get("zalo_msg"):
-            st.info("📋 **Tin nhắn mẫu để Lãnh đạo copy dán ngay vào nhóm Zalo Phòng HCTH:**")
-            st.code(b_info["zalo_msg"], language="text")
+                submitted_cv = st.form_submit_button("💾 Lưu Công văn lên hệ thống", type="primary")
 
-    sub_ld_1, sub_ld_2 = st.tabs([
-        f"📌 Phân công công văn mới ({num_wait_assign})",
-        f"✅ Duyệt báo cáo & sản phẩm CV nộp ({num_wait_approve})"
-    ])
-
-    # --- SUB-TAB 2.1: PHÂN CÔNG CÔNG VĂN MỚI ---
-    with sub_ld_1:
-        st.markdown('<div class="table-title">👔 Phân công Chuyên viên phụ trách công văn đến</div>', unsafe_allow_html=True)
-        pending_assign_df = df_cv[
-            (df_cv["Đầu mối BGH phê duyệt"].str.contains("HCTH", case=False, na=False)) &
-            (df_cv["Chuyên viên chủ trì"] == "")
-        ].copy() if not df_cv.empty else pd.DataFrame()
-
-        if pending_assign_df.empty:
-            st.success("🎉 Tất cả công văn đầu mối P.HCTH đều đã được phân công chuyên viên!")
-        else:
-            for idx, row in pending_assign_df.iterrows():
-                cv_id = row["ID"]
-                with st.container(border=True):
-                    top_c1, top_c2 = st.columns([3, 1])
-                    with top_c1:
-                        st.markdown(f"#### 📄 Số đến: `{row['Số đến']}` | Ký hiệu: `{row['Số ký hiệu']}` ({row['Cơ quan ban hành']})")
-                        st.markdown(f"**Trích yếu:** {row['Trích yếu nội dung']}")
-                        st.markdown(f"**Phân loại:** `{row['Phân loại yêu cầu']}` | **Hạn theo CV:** `{row['Hạn hoàn thành CV'] or 'Không ấn định ngày'}`")
-                        st.markdown(f"**Yêu cầu thực hiện:** {row['Nội dung cần thực hiện']}")
-                    with top_c2:
-                        pdf_name = row.get("Tên file PDF", "")
-                        if pdf_name:
-                            pdf_data = download_file_from_onedrive(PDF_FOLDER_PATH, pdf_name)
-                            if pdf_data:
-                                st.download_button(
-                                    "⬇️ Tải PDF gốc",
-                                    data=pdf_data,
-                                    file_name=pdf_name,
-                                    mime="application/pdf",
-                                    key=f"dl_ld_{cv_id}"
-                                )
-
-                    st.markdown("---")
-                    ac1, ac2, ac3, ac4 = st.columns([1.2, 1.3, 1.3, 1.2])
-                    with ac1:
-                        sel_leader = st.selectbox("Lãnh đạo giao việc:", leader_names, key=f"ld_name_{cv_id}")
-                    with ac2:
-                        sel_main_cv = st.selectbox("Chuyên viên chủ trì:", uploader_names, key=f"ld_main_cv_{cv_id}")
-                    with ac3:
-                        coop_options = [s for s in uploader_names if s != sel_main_cv]
-                        sel_coop_cv = st.multiselect("Chuyên viên phối hợp:", coop_options, key=f"ld_coop_cv_{cv_id}")
-                    with ac4:
-                        in_han_noi_bo = st.text_input(
-                            "Hạn nội bộ phòng:",
-                            value=row["Hạn hoàn thành CV"],
-                            placeholder="DD/MM/YYYY",
-                            key=f"ld_han_{cv_id}"
-                        )
-
-                    if st.button("🚀 Xác nhận Phân công & Gửi Email", type="primary", key=f"btn_assign_{cv_id}"):
-                        with st.spinner("Đang lưu phân công và gửi email thông báo..."):
+                if submitted_cv:
+                    if not in_trich_yeu.strip():
+                        st.error("Vui lòng nhập Trích yếu nội dung công văn.")
+                    else:
+                        with st.spinner("Đang lưu file PDF gốc và ghi dữ liệu lên OneDrive..."):
                             df_cur = read_congvan_excel()
-                            match_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
-                            if match_idx:
-                                r_i = match_idx[0]
-                                main_email = staff_email_map.get(sel_main_cv, "")
-                                coop_emails = [staff_email_map.get(c, "") for c in sel_coop_cv if staff_email_map.get(c, "")]
-                                all_emails = [e for e in [main_email] + coop_emails if e]
-                                coop_str = ", ".join(sel_coop_cv)
+                            valid_ids = pd.to_numeric(df_cur["ID"], errors="coerce").dropna()
+                            next_id = int(valid_ids.max() + 1) if not valid_ids.empty else 1
 
-                                df_cur.at[r_i, "Lãnh đạo phân công"] = sel_leader
-                                df_cur.at[r_i, "Chuyên viên chủ trì"] = sel_main_cv
-                                df_cur.at[r_i, "Chuyên viên phối hợp"] = coop_str
-                                df_cur.at[r_i, "Email chuyên viên"] = ", ".join(all_emails)
-                                df_cur.at[r_i, "Hạn nội bộ phòng"] = in_han_noi_bo.strip()
-                                df_cur.at[r_i, "Trạng thái xử lý"] = "Chờ chuyên viên nhận"
-                                df_cur.at[r_i, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                            safe_so_den = re.sub(r"[^a-zA-Z0-9_-]", "", in_so_den) or str(next_id)
+                            stored_pdf_name = f"CV_{safe_so_den}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+                            upload_file_to_onedrive(file_bytes, PDF_FOLDER_PATH, stored_pdf_name, "application/pdf")
 
-                                if save_congvan_excel(df_cur):
-                                    subj = f"📄 [P.HCTH - CÔNG VĂN ĐẾN SỐ {row['Số đến']}] {row['Trích yếu nội dung'][:80]}"
-                                    body = f"""Kính gửi Anh/Chị {sel_main_cv},
+                            is_hcth_involved = has_hc_or_hcth(in_dau_moi) or has_hc_or_hcth(in_don_vi_phoi_hop)
+                            init_status = "Chờ Lãnh đạo phòng phân công" if is_hcth_involved else "Chuyển đơn vị khác chủ trì"
+
+                            new_record = {
+                                "ID": str(next_id),
+                                "Số đến": in_so_den.strip(),
+                                "Ngày đến": in_ngay_den.strip(),
+                                "Số ký hiệu": in_so_ky_hieu.strip(),
+                                "Cơ quan ban hành": in_co_quan.strip(),
+                                "Trích yếu nội dung": in_trich_yeu.strip(),
+                                "Đầu mối BGH phê duyệt": in_dau_moi.strip(),
+                                "Đơn vị phối hợp / Nhận biết": in_don_vi_phoi_hop.strip(),
+                                "Phân loại yêu cầu": in_phan_loai,
+                                "Nội dung cần thực hiện": in_noi_dung_lam.strip(),
+                                "Hạn hoàn thành CV": in_han_cv.strip(),
+                                "Hạn nội bộ phòng": "",
+                                "Lãnh đạo phân công": "",
+                                "Chuyên viên chủ trì": "",
+                                "Chuyên viên phối hợp": "",
+                                "Email chuyên viên": "",
+                                "Trạng thái xử lý": init_status,
+                                "Ghi chú tiến độ": "",
+                                "File sản phẩm CV": "",
+                                "Ý kiến duyệt của Lãnh đạo": "",
+                                "Tên file PDF": stored_pdf_name,
+                                "Người tải lên": in_nguoi_tai,
+                                "Thời gian cập nhật": datetime.now().strftime("%d/%m/%Y %H:%M")
+                            }
+
+                            df_updated = pd.concat([df_cur, pd.DataFrame([new_record])], ignore_index=True)
+                            if save_congvan_excel(df_updated):
+                                st.session_state.pop(file_key, None)
+                                if is_hcth_involved:
+                                    st.success(f"🎉 Đã lưu công văn đến số {in_so_den} thành công! Chuyển sang tab 'Lãnh đạo điều hành' để giao chuyên viên.")
+                                else:
+                                    st.info(f"ℹ️ Đã lưu công văn đến số {in_so_den} (Đầu mối: {in_dau_moi or 'Đơn vị khác'}, không có HC/HCTH nên tạm lưu ở mục 'Tra cứu & Thống kê').")
+
+    # --------------------------------------------------------------------------
+    # TAB 2 (CV ĐẾN): LÃNH ĐẠO ĐIỀU HÀNH
+    # --------------------------------------------------------------------------
+    elif menu_cv.startswith("Lãnh đạo điều hành"):
+        if not check_vanban_auth(require_leader=True):
+            st.stop()
+
+        if "ld_action_banner" in st.session_state:
+            b_info = st.session_state.pop("ld_action_banner")
+            st.success(b_info["title"])
+            if b_info.get("mail_ok"):
+                st.success(f"📧 {b_info['mail_msg']}")
+            elif b_info.get("mail_msg"):
+                st.warning(f"⚠️ {b_info['mail_msg']}")
+            if b_info.get("zalo_msg"):
+                st.info("📋 **Tin nhắn mẫu để Lãnh đạo copy dán ngay vào nhóm Zalo Phòng HCTH:**")
+                st.code(b_info["zalo_msg"], language="text")
+
+        sub_ld_1, sub_ld_2 = st.tabs([
+            f"📌 Phân công công văn mới ({num_wait_assign})",
+            f"✅ Duyệt báo cáo & sản phẩm CV nộp ({num_wait_approve})"
+        ])
+
+        # --- SUB-TAB 2.1: PHÂN CÔNG CÔNG VĂN MỚI ---
+        with sub_ld_1:
+            st.markdown('<div class="table-title">👔 Phân công Chuyên viên phụ trách công văn đến</div>', unsafe_allow_html=True)
+            pending_assign_df = pending_assign_df_global
+
+            if pending_assign_df.empty:
+                st.success("🎉 Tất cả công văn có liên quan HC/HCTH đều đã được phân công chuyên viên!")
+            else:
+                for idx, row in pending_assign_df.iterrows():
+                    cv_id = row["ID"]
+                    dau_moi_txt = row.get("Đầu mối BGH phê duyệt", "") or "Chưa ghi"
+                    phoi_hop_txt = row.get("Đơn vị phối hợp / Nhận biết", "")
+                    with st.container(border=True):
+                        top_c1, top_c2 = st.columns([3, 1])
+                        with top_c1:
+                            st.markdown(f"#### 📄 Số đến: `{row['Số đến']}` | Ký hiệu: `{row['Số ký hiệu']}` ({row['Cơ quan ban hành']})")
+                            st.markdown(
+                                f"**🏛️ Đầu mối BGH phê:** :blue[**{dau_moi_txt}**]"
+                                + (f" | **Đơn vị khác (phối hợp):** :green[**{phoi_hop_txt}**]" if phoi_hop_txt else "")
+                            )
+                            st.markdown(f"**Trích yếu:** {row['Trích yếu nội dung']}")
+                            st.markdown(f"**Phân loại:** `{row['Phân loại yêu cầu']}` | **Hạn theo CV:** `{row['Hạn hoàn thành CV'] or 'Không ấn định ngày'}`")
+                            st.markdown(f"**Yêu cầu thực hiện:** {row['Nội dung cần thực hiện']}")
+                        with top_c2:
+                            pdf_name = row.get("Tên file PDF", "")
+                            if pdf_name:
+                                pdf_data = download_file_from_onedrive(PDF_FOLDER_PATH, pdf_name)
+                                if pdf_data:
+                                    st.download_button(
+                                        "⬇️ Tải PDF gốc",
+                                        data=pdf_data,
+                                        file_name=pdf_name,
+                                        mime="application/pdf",
+                                        key=f"dl_ld_{cv_id}"
+                                    )
+
+                        st.markdown("---")
+                        ac1, ac2, ac3, ac4 = st.columns([1.2, 1.3, 1.3, 1.2])
+                        with ac1:
+                            sel_leader = st.selectbox("Lãnh đạo giao việc:", leader_names, key=f"ld_name_{cv_id}")
+                        with ac2:
+                            sel_main_cv = st.selectbox("Chuyên viên chủ trì:", uploader_names, key=f"ld_main_cv_{cv_id}")
+                        with ac3:
+                            coop_options = [s for s in uploader_names if s != sel_main_cv]
+                            sel_coop_cv = st.multiselect("Chuyên viên phối hợp:", coop_options, key=f"ld_coop_cv_{cv_id}")
+                        with ac4:
+                            in_han_noi_bo = st.text_input(
+                                "Hạn nội bộ phòng:",
+                                value=row["Hạn hoàn thành CV"],
+                                placeholder="DD/MM/YYYY",
+                                key=f"ld_han_{cv_id}"
+                            )
+
+                        if st.button("🚀 Xác nhận Phân công & Gửi Email", type="primary", key=f"btn_assign_{cv_id}"):
+                            with st.spinner("Đang lưu phân công và gửi email thông báo..."):
+                                df_cur = read_congvan_excel()
+                                match_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
+                                if match_idx:
+                                    r_i = match_idx[0]
+                                    main_email = staff_email_map.get(sel_main_cv, "")
+                                    coop_emails = [staff_email_map.get(c, "") for c in sel_coop_cv if staff_email_map.get(c, "")]
+                                    all_emails = [e for e in [main_email] + coop_emails if e]
+                                    coop_str = ", ".join(sel_coop_cv)
+
+                                    df_cur.at[r_i, "Lãnh đạo phân công"] = sel_leader
+                                    df_cur.at[r_i, "Chuyên viên chủ trì"] = sel_main_cv
+                                    df_cur.at[r_i, "Chuyên viên phối hợp"] = coop_str
+                                    df_cur.at[r_i, "Email chuyên viên"] = ", ".join(all_emails)
+                                    df_cur.at[r_i, "Hạn nội bộ phòng"] = in_han_noi_bo.strip()
+                                    df_cur.at[r_i, "Trạng thái xử lý"] = "Chờ chuyên viên nhận"
+                                    df_cur.at[r_i, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+
+                                    if save_congvan_excel(df_cur):
+                                        subj = f"📄 [P.HCTH - CÔNG VĂN ĐẾN SỐ {row['Số đến']}] {row['Trích yếu nội dung'][:80]}"
+                                        body = f"""Kính gửi Anh/Chị {sel_main_cv},
 
 Lãnh đạo Phòng Hành chính Tổng hợp ({sel_leader}) vừa phân công Anh/Chị xử lý công văn đến sau:
 - Số đến: {row['Số đến']} (Ngày đến: {row['Ngày đến']})
 - Số ký hiệu: {row['Số ký hiệu']} - Cơ quan ban hành: {row['Cơ quan ban hành']}
+- Đầu mối BGH phê duyệt: {dau_moi_txt} {f'(Phối hợp: {phoi_hop_txt})' if phoi_hop_txt else ''}
 - Trích yếu: {row['Trích yếu nội dung']}
 - Yêu cầu thực hiện ({row['Phân loại yêu cầu']}): {row['Nội dung cần thực hiện']}
 - Thời hạn hoàn thành nội bộ: {in_han_noi_bo.strip() or row['Hạn hoàn thành CV'] or 'Theo quy định'}
@@ -683,99 +757,98 @@ Lãnh đạo Phòng Hành chính Tổng hợp ({sel_leader}) vừa phân công A
 
 Trân trọng.
 """
-                                    mail_ok, mail_msg = send_system_email(all_emails, subj, body)
-                                    zalo_msg = (
-                                        f"📌 PHÂN CÔNG XỬ LÝ CÔNG VĂN ĐẾN (Số đến: {row['Số đến']} - {row['Số ký hiệu']})\n"
-                                        f"- Nội dung: {row['Trích yếu nội dung']}\n"
-                                        f"- Yêu cầu: {row['Phân loại yêu cầu']} — {row['Nội dung cần thực hiện']}\n"
-                                        f"- Chủ trì: {sel_main_cv}" + (f" | Phối hợp: {coop_str}" if coop_str else "") + "\n"
-                                        f"- Thời hạn hoàn thành: {in_han_noi_bo.strip() or row['Hạn hoàn thành CV'] or 'Theo quy định'}\n"
-                                        f"👉 Đề nghị chuyên viên vào xác nhận và nộp báo cáo tại: {PORTAL_URL}"
-                                    )
-                                    st.session_state["ld_action_banner"] = {
-                                        "title": f"✅ Đã phân công công văn số {row['Số đến']} cho {sel_main_cv}!",
-                                        "mail_ok": mail_ok,
-                                        "mail_msg": mail_msg,
-                                        "zalo_msg": zalo_msg
-                                    }
-                                    st.rerun()
+                                        mail_ok, mail_msg = send_system_email(all_emails, subj, body)
+                                        zalo_msg = (
+                                            f"📌 PHÂN CÔNG XỬ LÝ CÔNG VĂN ĐẾN (Số đến: {row['Số đến']} - {row['Số ký hiệu']})\n"
+                                            f"- Nội dung: {row['Trích yếu nội dung']}\n"
+                                            f"- Yêu cầu: {row['Phân loại yêu cầu']} — {row['Nội dung cần thực hiện']}\n"
+                                            f"- Chủ trì: {sel_main_cv}" + (f" | Phối hợp: {coop_str}" if coop_str else "") + "\n"
+                                            f"- Thời hạn hoàn thành: {in_han_noi_bo.strip() or row['Hạn hoàn thành CV'] or 'Theo quy định'}\n"
+                                            f"👉 Đề nghị chuyên viên vào xác nhận và nộp báo cáo tại: {PORTAL_URL}"
+                                        )
+                                        st.session_state["ld_action_banner"] = {
+                                            "title": f"✅ Đã phân công công văn số {row['Số đến']} cho {sel_main_cv}!",
+                                            "mail_ok": mail_ok,
+                                            "mail_msg": mail_msg,
+                                            "zalo_msg": zalo_msg
+                                        }
+                                        st.rerun()
 
-    # --- SUB-TAB 2.2: LÃNH ĐẠO ĐỌC & PHÊ DUYỆT SẢN PHẨM DO CHUYÊN VIÊN NỘP ---
-    with sub_ld_2:
-        st.markdown('<div class="table-title">📑 Danh sách Báo cáo / Kế hoạch / Dự thảo Chuyên viên đã nộp chờ duyệt</div>', unsafe_allow_html=True)
-        wait_approve_df = df_cv[df_cv["Trạng thái xử lý"] == "Chờ Lãnh đạo duyệt"].copy() if not df_cv.empty else pd.DataFrame()
+        # --- SUB-TAB 2.2: LÃNH ĐẠO ĐỌC & PHÊ DUYỆT SẢN PHẨM DO CHUYÊN VIÊN NỘP ---
+        with sub_ld_2:
+            st.markdown('<div class="table-title">📑 Danh sách Báo cáo / Kế hoạch / Dự thảo Chuyên viên đã nộp chờ duyệt</div>', unsafe_allow_html=True)
+            wait_approve_df = df_cv[df_cv["Trạng thái xử lý"] == "Chờ Lãnh đạo duyệt"].copy() if not df_cv.empty else pd.DataFrame()
 
-        if wait_approve_df.empty:
-            st.info("Hiện chưa có báo cáo hay dự thảo văn bản nào đang chờ phê duyệt.")
-        else:
-            for idx, row in wait_approve_df.iterrows():
-                cv_id = row["ID"]
-                with st.container(border=True):
-                    c1, c2 = st.columns([2.2, 1.5])
-                    with c1:
-                        st.markdown(f"#### 📄 Số đến `{row['Số đến']}` | `{row['Số ký hiệu']}` — Chủ trì: `{row['Chuyên viên chủ trì']}`")
-                        st.write(f"**Trích yếu CV:** {row['Trích yếu nội dung']}")
-                        st.write(f"**Nội dung báo cáo của chuyên viên:** {row.get('Ghi chú tiến độ', '(Không có ghi chú)')}")
-                        st.caption(f"Thời gian chuyên viên nộp: {row.get('Thời gian cập nhật', '')}")
+            if wait_approve_df.empty:
+                st.info("Hiện chưa có báo cáo hay dự thảo văn bản nào đang chờ phê duyệt.")
+            else:
+                for idx, row in wait_approve_df.iterrows():
+                    cv_id = row["ID"]
+                    with st.container(border=True):
+                        c1, c2 = st.columns([2.2, 1.5])
+                        with c1:
+                            st.markdown(f"#### 📄 Số đến `{row['Số đến']}` | `{row['Số ký hiệu']}` — Chủ trì: `{row['Chuyên viên chủ trì']}`")
+                            st.write(f"**Trích yếu CV:** {row['Trích yếu nội dung']}")
+                            st.write(f"**Nội dung báo cáo của chuyên viên:** {row.get('Ghi chú tiến độ', '(Không có ghi chú)')}")
+                            st.caption(f"Thời gian chuyên viên nộp: {row.get('Thời gian cập nhật', '')}")
 
-                        # Tải cả file CV gốc lẫn file sản phẩm chuyên viên nộp
-                        b_col1, b_col2 = st.columns(2)
-                        with b_col1:
-                            prod_file = row.get("File sản phẩm CV", "")
-                            if prod_file:
-                                prod_bytes = download_file_from_onedrive(PRODUCT_FOLDER_PATH, prod_file)
-                                if prod_bytes:
-                                    st.download_button(
-                                        f"📥 Tải sản phẩm CV nộp ({prod_file})",
-                                        data=prod_bytes,
-                                        file_name=prod_file,
-                                        key=f"dl_prod_ld_{cv_id}",
-                                        type="primary"
-                                    )
-                            else:
-                                st.caption("⚠️ Chuyên viên báo cáo trực tiếp, không đính kèm file.")
-                        with b_col2:
-                            pdf_name = row.get("Tên file PDF", "")
-                            if pdf_name:
-                                pdf_bytes = download_file_from_onedrive(PDF_FOLDER_PATH, pdf_name)
-                                if pdf_bytes:
-                                    st.download_button("📄 Xem lại CV gốc (PDF)", data=pdf_bytes, file_name=pdf_name, key=f"dl_orig_ld_{cv_id}")
+                            b_col1, b_col2 = st.columns(2)
+                            with b_col1:
+                                prod_file = row.get("File sản phẩm CV", "")
+                                if prod_file:
+                                    prod_bytes = download_file_from_onedrive(PRODUCT_FOLDER_PATH, prod_file)
+                                    if prod_bytes:
+                                        st.download_button(
+                                            f"📥 Tải sản phẩm CV nộp ({prod_file})",
+                                            data=prod_bytes,
+                                            file_name=prod_file,
+                                            key=f"dl_prod_ld_{cv_id}",
+                                            type="primary"
+                                        )
+                                else:
+                                    st.caption("⚠️ Chuyên viên báo cáo trực tiếp, không đính kèm file.")
+                            with b_col2:
+                                pdf_name = row.get("Tên file PDF", "")
+                                if pdf_name:
+                                    pdf_bytes = download_file_from_onedrive(PDF_FOLDER_PATH, pdf_name)
+                                    if pdf_bytes:
+                                        st.download_button("📄 Xem lại CV gốc (PDF)", data=pdf_bytes, file_name=pdf_name, key=f"dl_orig_ld_{cv_id}")
 
-                    with c2:
-                        st.markdown("**Quyết định phê duyệt của Lãnh đạo:**")
-                        decision = st.radio(
-                            "Kết quả duyệt:",
-                            ["✅ Phê duyệt / Hoàn thành", "🔄 Yêu cầu chỉnh sửa lại"],
-                            key=f"dec_ld_{cv_id}",
-                            label_visibility="collapsed"
-                        )
-                        ld_comment = st.text_area(
-                            "Ý kiến chỉ đạo / Góp ý chỉnh sửa:",
-                            value=row.get("Ý kiến duyệt của Lãnh đạo", ""),
-                            placeholder="VD: Thống nhất dự thảo, trình ký BGH; hoặc Cần bổ sung thêm số liệu mục 2...",
-                            height=85,
-                            key=f"cmt_ld_{cv_id}"
-                        )
-                        if st.button("📩 Lưu kết quả duyệt & Báo CV", type="primary", key=f"btn_app_ld_{cv_id}"):
-                            with st.spinner("Đang lưu kết quả phê duyệt và gửi thông báo..."):
-                                df_cur = read_congvan_excel()
-                                m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
-                                if m_idx:
-                                    ri = m_idx[0]
-                                    new_status = "Đã hoàn thành" if "Phê duyệt" in decision else "Yêu cầu chỉnh sửa lại"
-                                    df_cur.at[ri, "Trạng thái xử lý"] = new_status
-                                    df_cur.at[ri, "Ý kiến duyệt của Lãnh đạo"] = ld_comment.strip()
-                                    df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                        with c2:
+                            st.markdown("**Quyết định phê duyệt của Lãnh đạo:**")
+                            decision = st.radio(
+                                "Kết quả duyệt:",
+                                ["✅ Phê duyệt / Hoàn thành", "🔄 Yêu cầu chỉnh sửa lại"],
+                                key=f"dec_ld_{cv_id}",
+                                label_visibility="collapsed"
+                            )
+                            ld_comment = st.text_area(
+                                "Ý kiến chỉ đạo / Góp ý chỉnh sửa:",
+                                value=row.get("Ý kiến duyệt của Lãnh đạo", ""),
+                                placeholder="VD: Thống nhất dự thảo, trình ký BGH; hoặc Cần bổ sung thêm số liệu mục 2...",
+                                height=85,
+                                key=f"cmt_ld_{cv_id}"
+                            )
+                            if st.button("📩 Lưu kết quả duyệt & Báo CV", type="primary", key=f"btn_app_ld_{cv_id}"):
+                                with st.spinner("Đang lưu kết quả phê duyệt và gửi thông báo..."):
+                                    df_cur = read_congvan_excel()
+                                    m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
+                                    if m_idx:
+                                        ri = m_idx[0]
+                                        new_status = "Đã hoàn thành" if "Phê duyệt" in decision else "Yêu cầu chỉnh sửa lại"
+                                        df_cur.at[ri, "Trạng thái xử lý"] = new_status
+                                        df_cur.at[ri, "Ý kiến duyệt của Lãnh đạo"] = ld_comment.strip()
+                                        df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
 
-                                    if save_congvan_excel(df_cur):
-                                        cv_emails = [e.strip() for e in row.get("Email chuyên viên", "").split(",") if "@" in e]
-                                        if not cv_emails:
-                                            fallback_e = staff_email_map.get(row["Chuyên viên chủ trì"], "")
-                                            if fallback_e:
-                                                cv_emails = [fallback_e]
+                                        if save_congvan_excel(df_cur):
+                                            cv_emails = [e.strip() for e in row.get("Email chuyên viên", "").split(",") if "@" in e]
+                                            if not cv_emails:
+                                                fallback_e = staff_email_map.get(row["Chuyên viên chủ trì"], "")
+                                                if fallback_e:
+                                                    cv_emails = [fallback_e]
 
-                                        subj = f"{'✅ [ĐÃ PHÊ DUYỆT]' if new_status == 'Đã hoàn thành' else '🔄 [YÊU CẦU CHỈNH SỬA]'} CV số {row['Số đến']} - {row['Trích yếu nội dung'][:60]}"
-                                        body = f"""Kính gửi Anh/Chị {row['Chuyên viên chủ trì']},
+                                            subj = f"{'✅ [ĐÃ PHÊ DUYỆT]' if new_status == 'Đã hoàn thành' else '🔄 [YÊU CẦU CHỈNH SỬA]'} CV số {row['Số đến']} - {row['Trích yếu nội dung'][:60]}"
+                                            body = f"""Kính gửi Anh/Chị {row['Chuyên viên chủ trì']},
 
 Lãnh đạo Phòng Hành chính Tổng hợp ({row.get('Lãnh đạo phân công', 'Lãnh đạo phòng')}) đã xem xét kết quả xử lý công văn số {row['Số đến']} ({row['Số ký hiệu']}):
 - Kết quả: {new_status}
@@ -785,183 +858,181 @@ Anh/Chị xem chi tiết trên hệ thống tại: {PORTAL_URL}
 
 Trân trọng.
 """
-                                        mail_ok, mail_msg = send_system_email(cv_emails, subj, body)
-                                        zalo_msg = (
-                                            f"{'✅ PHÊ DUYỆT KẾT QUẢ' if new_status == 'Đã hoàn thành' else '🔄 YÊU CẦU CHỈNH SỬA'} CÔNG VĂN SỐ {row['Số đến']}\n"
-                                            f"- Chuyên viên thực hiện: {row['Chuyên viên chủ trì']}\n"
-                                            f"- Ý kiến Lãnh đạo: {ld_comment.strip() or 'Thống nhất hoàn thành.'}\n"
-                                            f"👉 Chi tiết tại: {PORTAL_URL}"
-                                        )
-                                        st.session_state["ld_action_banner"] = {
-                                            "title": f"✅ Đã cập nhật trạng thái '{new_status}' cho công văn số {row['Số đến']}!",
-                                            "mail_ok": mail_ok,
-                                            "mail_msg": mail_msg,
-                                            "zalo_msg": zalo_msg
-                                        }
-                                        st.rerun()
-
-# ==============================================================================
-# TAB 3: CHUYÊN VIÊN XÁC NHẬN NHẬN VIỆC & NỘP BÁO CÁO / SẢN PHẨM XỬ LÝ
-# ==============================================================================
-elif menu_cv.startswith("Tiến độ & Báo cáo CV"):
-    if not check_vanban_auth(require_leader=False):
-        st.stop()
-
-    st.markdown('<div class="table-title">⚡ Xác nhận tiếp nhận & Nộp sản phẩm xử lý Công văn</div>', unsafe_allow_html=True)
-
-    if "cv_prog_msg" in st.session_state:
-        st.success(st.session_state.pop("cv_prog_msg"))
-
-    if df_cv.empty:
-        st.info("Chưa có dữ liệu công văn.")
-    else:
-        f1, f2 = st.columns([1.5, 1.5])
-        with f1:
-            filter_cv_person = st.selectbox("Lọc theo Chuyên viên phụ trách:", ["Tất cả chuyên viên"] + uploader_names)
-        with f2:
-            filter_status = st.selectbox(
-                "Lọc theo Trạng thái:",
-                [
-                    "Cần xử lý (Chưa duyệt xong)",
-                    "Tất cả trạng thái",
-                    "Chờ chuyên viên nhận",
-                    "Đã nhận thông tin",
-                    "Đang xử lý",
-                    "Yêu cầu chỉnh sửa lại",
-                    "Chờ Lãnh đạo duyệt",
-                    "Đã hoàn thành"
-                ]
-            )
-
-        df_view = df_cv[df_cv["Chuyên viên chủ trì"] != ""].copy()
-
-        if filter_cv_person != "Tất cả chuyên viên":
-            df_view = df_view[
-                (df_view["Chuyên viên chủ trì"] == filter_cv_person) |
-                (df_view["Chuyên viên phối hợp"].str.contains(filter_cv_person, case=False, na=False))
-            ]
-
-        if filter_status == "Cần xử lý (Chưa duyệt xong)":
-            df_view = df_view[df_view["Trạng thái xử lý"] != "Đã hoàn thành"]
-        elif filter_status != "Tất cả trạng thái":
-            df_view = df_view[df_view["Trạng thái xử lý"] == filter_status]
-
-        if df_view.empty:
-            st.info("Không có công văn nào khớp với điều kiện lọc.")
-        else:
-            for idx, row in df_view.iterrows():
-                cv_id = row["ID"]
-                cur_st = row["Trạng thái xử lý"]
-                han_str = row["Hạn nội bộ phòng"] or row["Hạn hoàn thành CV"]
-
-                deadline_alert = ""
-                if han_str and cur_st != "Đã hoàn thành":
-                    dt_han = pd.to_datetime(han_str, format="%d/%m/%Y", errors="coerce")
-                    if pd.notna(dt_han):
-                        days_left = (dt_han.date() - date.today()).days
-                        if days_left < 0:
-                            deadline_alert = f"🔴 QUÁ HẠN {abs(days_left)} NGÀY ({han_str})"
-                        elif days_left <= 2:
-                            deadline_alert = f"🚨 SẮP ĐẾN HẠN: Còn {days_left} ngày ({han_str})"
-
-                with st.container(border=True):
-                    c1, c2 = st.columns([1.8, 1.6])
-
-                    # Cột trái: Thông tin công văn + Tải PDF gốc + Nút xác nhận 1 chạm
-                    with c1:
-                        st.markdown(f"**📄 Số đến {row['Số đến']}** | `{row['Số ký hiệu']}` — *{row['Cơ quan ban hành']}*")
-                        st.write(f"**Trích yếu:** {row['Trích yếu nội dung']}")
-                        st.write(f"**Nhiệm vụ ({row['Phân loại yêu cầu']}):** {row['Nội dung cần thực hiện']}")
-                        st.markdown(f"👤 **Chủ trì:** `{row['Chuyên viên chủ trì']}` | 👔 **Lãnh đạo giao:** `{row.get('Lãnh đạo phân công', '')}`")
-                        if row.get("Chuyên viên phối hợp"):
-                            st.caption(f"Phối hợp: {row['Chuyên viên phối hợp']}")
-                        st.markdown(f"⏰ **Hạn xử lý:** `{han_str or 'Không ấn định'}` | 📌 **Trạng thái:** `{cur_st}`")
-                        if deadline_alert:
-                            st.markdown(f"<span style='color:#dc2626; font-weight:700;'>{deadline_alert}</span>", unsafe_allow_html=True)
-
-                        if row.get("Ý kiến duyệt của Lãnh đạo"):
-                            if cur_st == "Yêu cầu chỉnh sửa lại":
-                                st.error(f"🔄 **Ý kiến Lãnh đạo yêu cầu chỉnh sửa:** {row['Ý kiến duyệt của Lãnh đạo']}")
-                            else:
-                                st.success(f"✅ **Ý kiến phê duyệt của Lãnh đạo:** {row['Ý kiến duyệt của Lãnh đạo']}")
-
-                        b_c1, b_c2 = st.columns(2)
-                        with b_c1:
-                            pdf_name = row.get("Tên file PDF", "")
-                            if pdf_name:
-                                pdf_bytes = download_file_from_onedrive(PDF_FOLDER_PATH, pdf_name)
-                                if pdf_bytes:
-                                    st.download_button("⬇️ Tải CV gốc (PDF)", data=pdf_bytes, file_name=pdf_name, mime="application/pdf", key=f"dl_cv_{cv_id}")
-                        with b_c2:
-                            # Nút bấm 1 chạm xác nhận đã nhận việc khi trạng thái đang là "Chờ chuyên viên nhận"
-                            if cur_st == "Chờ chuyên viên nhận":
-                                if st.button("✅ Xác nhận đã nhận việc", key=f"ack_cv_{cv_id}", type="primary"):
-                                    df_cur = read_congvan_excel()
-                                    m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
-                                    if m_idx:
-                                        ri = m_idx[0]
-                                        df_cur.at[ri, "Trạng thái xử lý"] = "Đã nhận thông tin"
-                                        df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
-                                        if save_congvan_excel(df_cur):
-                                            st.session_state["cv_prog_msg"] = f"✅ Đã xác nhận tiếp nhận công văn số {row['Số đến']}!"
+                                            mail_ok, mail_msg = send_system_email(cv_emails, subj, body)
+                                            zalo_msg = (
+                                                f"{'✅ PHÊ DUYỆT KẾT QUẢ' if new_status == 'Đã hoàn thành' else '🔄 YÊU CẦU CHỈNH SỬA'} CÔNG VĂN SỐ {row['Số đến']}\n"
+                                                f"- Chuyên viên thực hiện: {row['Chuyên viên chủ trì']}\n"
+                                                f"- Ý kiến Lãnh đạo: {ld_comment.strip() or 'Thống nhất hoàn thành.'}\n"
+                                                f"👉 Chi tiết tại: {PORTAL_URL}"
+                                            )
+                                            st.session_state["ld_action_banner"] = {
+                                                "title": f"✅ Đã cập nhật trạng thái '{new_status}' cho công văn số {row['Số đến']}!",
+                                                "mail_ok": mail_ok,
+                                                "mail_msg": mail_msg,
+                                                "zalo_msg": zalo_msg
+                                            }
                                             st.rerun()
 
-                    # Cột phải: Chuyên viên báo cáo tiến độ & Tải file dự thảo (Word/PDF/Excel) lên trình Lãnh đạo duyệt
-                    with c2:
-                        st.markdown("**📤 Báo cáo tiến độ & Nộp sản phẩm trình Lãnh đạo duyệt:**")
-                        report_note = st.text_area(
-                            "Nội dung báo cáo kết quả / Số văn bản dự thảo:",
-                            value=row.get("Ghi chú tiến độ", ""),
-                            placeholder="VD: Đã soạn dự thảo Kế hoạch/Báo cáo kèm theo, kính trình Lãnh đạo phòng xem xét phê duyệt...",
-                            height=80,
-                            key=f"note_st_{cv_id}"
-                        )
-                        uploaded_product = st.file_uploader(
-                            "Đính kèm file sản phẩm (Word, PDF, Excel... nếu có):",
-                            type=["docx", "doc", "pdf", "xlsx", "xls", "zip"],
-                            key=f"up_prod_{cv_id}"
-                        )
-                        if row.get("File sản phẩm CV"):
-                            st.caption(f"📎 File đã nộp trước đó: `{row['File sản phẩm CV']}`")
+    # --------------------------------------------------------------------------
+    # TAB 3 (CV ĐẾN): CHUYÊN VIÊN XÁC NHẬN NHẬN VIỆC & NỘP BÁO CÁO / SẢN PHẨM
+    # --------------------------------------------------------------------------
+    elif menu_cv.startswith("Tiến độ & Báo cáo CV"):
+        if not check_vanban_auth(require_leader=False):
+            st.stop()
 
-                        act_b1, act_b2 = st.columns(2)
-                        with act_b1:
-                            if st.button("💾 Lưu đang xử lý", key=f"btn_wip_{cv_id}"):
-                                df_cur = read_congvan_excel()
-                                m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
-                                if m_idx:
-                                    ri = m_idx[0]
-                                    df_cur.at[ri, "Trạng thái xử lý"] = "Đang xử lý"
-                                    df_cur.at[ri, "Ghi chú tiến độ"] = report_note.strip()
-                                    df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
-                                    if save_congvan_excel(df_cur):
-                                        st.session_state["cv_prog_msg"] = f"💾 Đã lưu tiến độ xử lý công văn số {row['Số đến']}."
-                                        st.rerun()
-                        with act_b2:
-                            if st.button("📤 Nộp báo cáo & Gửi duyệt", type="primary", key=f"btn_submit_ld_{cv_id}"):
-                                with st.spinner("Đang tải sản phẩm lên hệ thống và báo Lãnh đạo phòng..."):
+        st.markdown('<div class="table-title">⚡ Xác nhận tiếp nhận & Nộp sản phẩm xử lý Công văn đến</div>', unsafe_allow_html=True)
+
+        if "cv_prog_msg" in st.session_state:
+            st.success(st.session_state.pop("cv_prog_msg"))
+
+        if df_cv.empty:
+            st.info("Chưa có dữ liệu công văn.")
+        else:
+            f1, f2 = st.columns([1.5, 1.5])
+            with f1:
+                filter_cv_person = st.selectbox("Lọc theo Chuyên viên phụ trách:", ["Tất cả chuyên viên"] + uploader_names)
+            with f2:
+                filter_status = st.selectbox(
+                    "Lọc theo Trạng thái:",
+                    [
+                        "Cần xử lý (Chưa duyệt xong)",
+                        "Tất cả trạng thái",
+                        "Chờ chuyên viên nhận",
+                        "Đã nhận thông tin",
+                        "Đang xử lý",
+                        "Yêu cầu chỉnh sửa lại",
+                        "Chờ Lãnh đạo duyệt",
+                        "Đã hoàn thành"
+                    ]
+                )
+
+            df_view = df_cv[df_cv["Chuyên viên chủ trì"] != ""].copy()
+
+            if filter_cv_person != "Tất cả chuyên viên":
+                df_view = df_view[
+                    (df_view["Chuyên viên chủ trì"] == filter_cv_person) |
+                    (df_view["Chuyên viên phối hợp"].str.contains(filter_cv_person, case=False, na=False))
+                ]
+
+            if filter_status == "Cần xử lý (Chưa duyệt xong)":
+                df_view = df_view[df_view["Trạng thái xử lý"] != "Đã hoàn thành"]
+            elif filter_status != "Tất cả trạng thái":
+                df_view = df_view[df_view["Trạng thái xử lý"] == filter_status]
+
+            if df_view.empty:
+                st.info("Không có công văn nào khớp với điều kiện lọc.")
+            else:
+                for idx, row in df_view.iterrows():
+                    cv_id = row["ID"]
+                    cur_st = row["Trạng thái xử lý"]
+                    han_str = row["Hạn nội bộ phòng"] or row["Hạn hoàn thành CV"]
+
+                    deadline_alert = ""
+                    if han_str and cur_st != "Đã hoàn thành":
+                        dt_han = pd.to_datetime(han_str, format="%d/%m/%Y", errors="coerce")
+                        if pd.notna(dt_han):
+                            days_left = (dt_han.date() - date.today()).days
+                            if days_left < 0:
+                                deadline_alert = f"🔴 QUÁ HẠN {abs(days_left)} NGÀY ({han_str})"
+                            elif days_left <= 2:
+                                deadline_alert = f"🚨 SẮP ĐẾN HẠN: Còn {days_left} ngày ({han_str})"
+
+                    with st.container(border=True):
+                        c1, c2 = st.columns([1.8, 1.6])
+
+                        with c1:
+                            st.markdown(f"**📄 Số đến {row['Số đến']}** | `{row['Số ký hiệu']}` — *{row['Cơ quan ban hành']}*")
+                            st.write(f"**Trích yếu:** {row['Trích yếu nội dung']}")
+                            st.write(f"**Nhiệm vụ ({row['Phân loại yêu cầu']}):** {row['Nội dung cần thực hiện']}")
+                            st.markdown(f"👤 **Chủ trì:** `{row['Chuyên viên chủ trì']}` | 👔 **Lãnh đạo giao:** `{row.get('Lãnh đạo phân công', '')}`")
+                            if row.get("Chuyên viên phối hợp"):
+                                st.caption(f"Phối hợp: {row['Chuyên viên phối hợp']}")
+                            st.markdown(f"⏰ **Hạn xử lý:** `{han_str or 'Không ấn định'}` | 📌 **Trạng thái:** `{cur_st}`")
+                            if deadline_alert:
+                                st.markdown(f"<span style='color:#dc2626; font-weight:700;'>{deadline_alert}</span>", unsafe_allow_html=True)
+
+                            if row.get("Ý kiến duyệt của Lãnh đạo"):
+                                if cur_st == "Yêu cầu chỉnh sửa lại":
+                                    st.error(f"🔄 **Ý kiến Lãnh đạo yêu cầu chỉnh sửa:** {row['Ý kiến duyệt của Lãnh đạo']}")
+                                else:
+                                    st.success(f"✅ **Ý kiến phê duyệt của Lãnh đạo:** {row['Ý kiến duyệt của Lãnh đạo']}")
+
+                            b_c1, b_c2 = st.columns(2)
+                            with b_c1:
+                                pdf_name = row.get("Tên file PDF", "")
+                                if pdf_name:
+                                    pdf_bytes = download_file_from_onedrive(PDF_FOLDER_PATH, pdf_name)
+                                    if pdf_bytes:
+                                        st.download_button("⬇️ Tải CV gốc (PDF)", data=pdf_bytes, file_name=pdf_name, mime="application/pdf", key=f"dl_cv_{cv_id}")
+                            with b_c2:
+                                if cur_st == "Chờ chuyên viên nhận":
+                                    if st.button("✅ Xác nhận đã nhận việc", key=f"ack_cv_{cv_id}", type="primary"):
+                                        df_cur = read_congvan_excel()
+                                        m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
+                                        if m_idx:
+                                            ri = m_idx[0]
+                                            df_cur.at[ri, "Trạng thái xử lý"] = "Đã nhận thông tin"
+                                            df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                                            if save_congvan_excel(df_cur):
+                                                st.session_state["cv_prog_msg"] = f"✅ Đã xác nhận tiếp nhận công văn số {row['Số đến']}!"
+                                                st.rerun()
+
+                        with c2:
+                            st.markdown("**📤 Báo cáo tiến độ & Nộp sản phẩm trình Lãnh đạo duyệt:**")
+                            report_note = st.text_area(
+                                "Nội dung báo cáo kết quả / Số văn bản dự thảo:",
+                                value=row.get("Ghi chú tiến độ", ""),
+                                placeholder="VD: Đã soạn dự thảo Kế hoạch/Báo cáo kèm theo, kính trình Lãnh đạo phòng xem xét phê duyệt...",
+                                height=80,
+                                key=f"note_st_{cv_id}"
+                            )
+                            uploaded_product = st.file_uploader(
+                                "Đính kèm file sản phẩm (Word, PDF, Excel... nếu có):",
+                                type=["docx", "doc", "pdf", "xlsx", "xls", "zip"],
+                                key=f"up_prod_{cv_id}"
+                            )
+                            if row.get("File sản phẩm CV"):
+                                st.caption(f"📎 File đã nộp trước đó: `{row['File sản phẩm CV']}`")
+
+                            act_b1, act_b2 = st.columns(2)
+                            with act_b1:
+                                if st.button("💾 Lưu đang xử lý", key=f"btn_wip_{cv_id}"):
                                     df_cur = read_congvan_excel()
                                     m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
                                     if m_idx:
                                         ri = m_idx[0]
-                                        stored_prod_name = row.get("File sản phẩm CV", "")
-                                        if uploaded_product is not None:
-                                            ext = uploaded_product.name.split(".")[-1]
-                                            safe_sd = re.sub(r"[^a-zA-Z0-9_-]", "", row["Số đến"]) or str(cv_id)
-                                            stored_prod_name = f"SP_CV{safe_sd}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.{ext}"
-                                            upload_file_to_onedrive(uploaded_product.getvalue(), PRODUCT_FOLDER_PATH, stored_prod_name)
-
-                                        df_cur.at[ri, "Trạng thái xử lý"] = "Chờ Lãnh đạo duyệt"
+                                        df_cur.at[ri, "Trạng thái xử lý"] = "Đang xử lý"
                                         df_cur.at[ri, "Ghi chú tiến độ"] = report_note.strip()
-                                        df_cur.at[ri, "File sản phẩm CV"] = stored_prod_name
                                         df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
-
                                         if save_congvan_excel(df_cur):
-                                            ld_name = row.get("Lãnh đạo phân công", "")
-                                            ld_email = staff_email_map.get(ld_name, "")
-                                            if ld_email:
-                                                subj = f"📑 [CHỜ DUYỆT - CV SỐ {row['Số đến']}] {row['Chuyên viên chủ trì']} đã nộp sản phẩm"
-                                                body = f"""Kính gửi {ld_name},
+                                            st.session_state["cv_prog_msg"] = f"💾 Đã lưu tiến độ xử lý công văn số {row['Số đến']}."
+                                            st.rerun()
+                            with act_b2:
+                                if st.button("📤 Nộp báo cáo & Gửi duyệt", type="primary", key=f"btn_submit_ld_{cv_id}"):
+                                    with st.spinner("Đang tải sản phẩm lên hệ thống và báo Lãnh đạo phòng..."):
+                                        df_cur = read_congvan_excel()
+                                        m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
+                                        if m_idx:
+                                            ri = m_idx[0]
+                                            stored_prod_name = row.get("File sản phẩm CV", "")
+                                            if uploaded_product is not None:
+                                                ext = uploaded_product.name.split(".")[-1]
+                                                safe_sd = re.sub(r"[^a-zA-Z0-9_-]", "", row["Số đến"]) or str(cv_id)
+                                                stored_prod_name = f"SP_CV{safe_sd}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.{ext}"
+                                                upload_file_to_onedrive(uploaded_product.getvalue(), PRODUCT_FOLDER_PATH, stored_prod_name)
+
+                                            df_cur.at[ri, "Trạng thái xử lý"] = "Chờ Lãnh đạo duyệt"
+                                            df_cur.at[ri, "Ghi chú tiến độ"] = report_note.strip()
+                                            df_cur.at[ri, "File sản phẩm CV"] = stored_prod_name
+                                            df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+
+                                            if save_congvan_excel(df_cur):
+                                                ld_name = row.get("Lãnh đạo phân công", "")
+                                                ld_email = staff_email_map.get(ld_name, "")
+                                                detail_note = ""
+                                                if ld_email and "@" in ld_email:
+                                                    subj = f"📑 [CHỜ DUYỆT - CV SỐ {row['Số đến']}] {row['Chuyên viên chủ trì']} đã nộp sản phẩm"
+                                                    body = f"""Kính gửi {ld_name},
 
 Chuyên viên {row['Chuyên viên chủ trì']} vừa nộp báo cáo/sản phẩm xử lý công văn số {row['Số đến']} ({row['Số ký hiệu']}):
 - Trích yếu CV: {row['Trích yếu nội dung']}
@@ -972,53 +1043,532 @@ Kính mời Lãnh đạo truy cập hệ thống tại địa chỉ: {PORTAL_URL
 
 Trân trọng.
 """
-                                                send_system_email([ld_email], subj, body)
+                                                    m_ok, m_msg = send_system_email([ld_email], subj, body)
+                                                    detail_note = f" ({m_msg})" if m_ok else f" (⚠️ {m_msg})"
+                                                else:
+                                                    detail_note = f" (⚠️ Chưa có email của '{ld_name}' trong file nhân sự)"
 
-                                            st.session_state["cv_prog_msg"] = f"📤 Đã nộp báo cáo công văn số {row['Số đến']} và gửi thông báo tới {ld_name or 'Lãnh đạo phòng'}!"
+                                                st.session_state["cv_prog_msg"] = f"📤 Đã nộp báo cáo công văn số {row['Số đến']} gửi {ld_name or 'Lãnh đạo phòng'}{detail_note}"
+                                                st.rerun()
+
+    # --------------------------------------------------------------------------
+    # TAB 4 (CV ĐẾN): TRA CỨU & THỐNG KÊ TỔNG HỢP
+    # --------------------------------------------------------------------------
+    elif menu_cv == "📊 Tra cứu & Thống kê":
+        if not check_vanban_auth(require_leader=False):
+            st.stop()
+
+        st.markdown('<div class="table-title">📊 Bảng tổng hợp theo dõi Công văn đến P.HCTH</div>', unsafe_allow_html=True)
+
+        if df_cv.empty:
+            st.info("Chưa có dữ liệu công văn.")
+        else:
+            m1, m2, m3, m4, m5 = st.columns(5)
+            m1.metric("Tổng số CV", len(df_cv))
+            m2.metric("Chờ phân công", num_wait_assign)
+            m3.metric("CV đang làm", num_cv_working)
+            m4.metric("Chờ Lãnh đạo duyệt", num_wait_approve)
+            m5.metric("Đã hoàn thành", len(df_cv[df_cv["Trạng thái xử lý"] == "Đã hoàn thành"]))
+
+            search_kw = st.text_input("🔍 Tìm kiếm nhanh theo Số đến, Số ký hiệu, Trích yếu hoặc Tên chuyên viên:")
+            df_disp = df_cv.copy()
+            if search_kw.strip():
+                kw = search_kw.strip().lower()
+                df_disp = df_disp[df_disp.apply(lambda r: any(kw in str(v).lower() for v in r.values), axis=1)]
+
+            cols_show = [
+                "Số đến", "Ngày đến", "Số ký hiệu", "Cơ quan ban hành", "Đầu mối BGH phê duyệt",
+                "Đơn vị phối hợp / Nhận biết", "Trích yếu nội dung", "Phân loại yêu cầu",
+                "Hạn nội bộ phòng", "Chuyên viên chủ trì", "Trạng thái xử lý",
+                "Ghi chú tiến độ", "Ý kiến duyệt của Lãnh đạo"
+            ]
+            avail_show = [c for c in cols_show if c in df_disp.columns]
+            st.dataframe(df_disp[avail_show], use_container_width=True, hide_index=True)
+
+            out_xls = BytesIO()
+            with pd.ExcelWriter(out_xls, engine="openpyxl") as writer:
+                df_disp[avail_show].to_excel(writer, index=False)
+            st.download_button(
+                "⬇️ Tải bảng theo dõi công văn đến (Excel)",
+                data=out_xls.getvalue(),
+                file_name=f"Theo_doi_cong_van_den_PHCTH_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
+
+# ##############################################################################
+# PHÂN HỆ B: CÔNG VĂN ĐI (LÃNH ĐẠO GIAO VIỆC -> CHUYÊN VIÊN SOẠN -> DUYỆT TRẢ VỀ)
+# ##############################################################################
+else:
+    df_cv_di = read_cv_di_excel()
+
+    num_di_wait_approve = len(df_cv_di[df_cv_di["Trạng thái xử lý"] == "Chờ Lãnh đạo xét duyệt"]) if not df_cv_di.empty else 0
+    num_di_in_progress = len(df_cv_di[
+        ~df_cv_di["Trạng thái xử lý"].isin(["Đã hoàn thành / Ban hành", "Chờ Lãnh đạo xét duyệt"])
+    ]) if not df_cv_di.empty else 0
+
+    lbl_di_1 = f"👔 Lãnh đạo giao & Duyệt 🔴 {num_di_wait_approve}" if num_di_wait_approve > 0 else "👔 Lãnh đạo giao & Duyệt"
+    lbl_di_2 = f"✍️ Chuyên viên soạn & Trình 🟡 {num_di_in_progress}" if num_di_in_progress > 0 else "✍️ Chuyên viên soạn & Trình"
+    lbl_di_3 = "📋 Sổ theo dõi CV đi"
+
+    menu_cv_di = st.sidebar.radio(
+        "Chức năng Công văn đi",
+        [lbl_di_1, lbl_di_2, lbl_di_3],
+        label_visibility="collapsed",
+        key="menu_cv_di"
+    )
+
+    if st.sidebar.button("🔄 Làm mới danh sách nhân sự", key="btn_refresh_staff_di"):
+        st.cache_data.clear()
+        st.rerun()
+
+    # --------------------------------------------------------------------------
+    # TAB 1 (CV ĐI): LÃNH ĐẠO GIAO VIỆC SOẠN THẢO & XÉT DUYỆT TRẢ VỀ
+    # --------------------------------------------------------------------------
+    if menu_cv_di.startswith("👔 Lãnh đạo giao & Duyệt"):
+        if not check_vanban_auth(require_leader=True):
+            st.stop()
+
+        if "cv_di_ld_banner" in st.session_state:
+            b_di = st.session_state.pop("cv_di_ld_banner")
+            st.success(b_di["title"])
+            if b_di.get("mail_ok"):
+                st.success(f"📧 {b_di['mail_msg']}")
+            elif b_di.get("mail_msg"):
+                st.warning(f"⚠️ {b_di['mail_msg']}")
+            if b_di.get("zalo_msg"):
+                st.info("📋 **Tin nhắn mẫu để Lãnh đạo copy dán ngay vào nhóm Zalo Phòng HCTH:**")
+                st.code(b_di["zalo_msg"], language="text")
+
+        sub_di_1, sub_di_2 = st.tabs([
+            "➕ Giao việc soạn thảo CV đi mới",
+            f"✅ Xét duyệt dự thảo & Trả chỉ đạo ({num_di_wait_approve})"
+        ])
+
+        # --- SUB-TAB 1.1: LÃNH ĐẠO GIAO VIỆC SOẠN THẢO ---
+        with sub_di_1:
+            st.markdown('<div class="table-title">📝 Khởi tạo yêu cầu soạn thảo Công văn / Kế hoạch / Báo cáo / Thông báo đi</div>', unsafe_allow_html=True)
+            with st.container(border=True):
+                c1, c2, c3 = st.columns([1.2, 1.5, 1.3])
+                with c1:
+                    di_loai = st.selectbox(
+                        "Loại văn bản dự thảo:",
+                        ["Công văn", "Kế hoạch", "Báo cáo", "Thông báo", "Tờ trình", "Quyết định / Quy định", "Khác"],
+                        key="di_in_loai"
+                    )
+                with c2:
+                    di_leader = st.selectbox("Lãnh đạo giao việc:", leader_names, key="di_in_leader")
+                with c3:
+                    di_deadline = st.date_input("Hạn trình dự thảo:", value=None, format="DD/MM/YYYY", key="di_in_deadline")
+
+                di_title = st.text_input(
+                    "Tiêu đề / Trích yếu nội dung cần soạn thảo (*):",
+                    placeholder="Ví dụ: Kế hoạch tổ chức Hội nghị tổng kết năm học 2026 - 2027",
+                    key="di_in_title"
+                )
+                di_instruction = st.text_area(
+                    "Nội dung chỉ đạo chi tiết của Lãnh đạo (*):",
+                    height=100,
+                    placeholder="Nêu rõ mục đích, căn cứ, các đầu mục chính cần có trong dự thảo...",
+                    key="di_in_instr"
+                )
+
+                sc1, sc2 = st.columns(2)
+                with sc1:
+                    di_main_staff = st.selectbox("Chuyên viên chủ trì soạn thảo (*):", uploader_names, key="di_in_main")
+                with sc2:
+                    other_staffs = [s for s in uploader_names if s != di_main_staff]
+                    di_coop_staffs = st.multiselect("Chuyên viên phối hợp (nếu có):", other_staffs, key="di_in_coop")
+
+                di_ref_file = st.file_uploader(
+                    "Đính kèm tài liệu mẫu / đề cương gợi ý (nếu có):",
+                    type=["pdf", "docx", "doc", "xlsx", "xls", "zip"],
+                    key="di_in_ref"
+                )
+
+                if st.button("🚀 Giao việc soạn thảo & Gửi Email thông báo", type="primary", key="btn_create_cv_di"):
+                    if not di_title.strip() or not di_instruction.strip():
+                        st.warning("⚠️ Vui lòng nhập đầy đủ Tiêu đề và Nội dung chỉ đạo soạn thảo.")
+                    else:
+                        with st.spinner("Đang tạo nhiệm vụ soạn thảo và gửi email thông báo..."):
+                            new_id = f"CVDI_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+                            ref_fname = ""
+                            if di_ref_file is not None:
+                                ref_fname = f"{new_id}_GOIY_{di_ref_file.name}"
+                                upload_file_to_onedrive(
+                                    di_ref_file.getvalue(),
+                                    DRAFT_CV_DI_FOLDER_PATH,
+                                    ref_fname,
+                                    di_ref_file.type or "application/octet-stream"
+                                )
+
+                            deadline_str = di_deadline.strftime("%d/%m/%Y") if di_deadline else ""
+                            main_email = staff_email_map.get(di_main_staff, "")
+                            coop_emails = [staff_email_map.get(s, "") for s in di_coop_staffs if staff_email_map.get(s, "")]
+                            all_emails = [e for e in ([main_email] + coop_emails) if e and "@" in e]
+                            coop_str = ", ".join(di_coop_staffs)
+
+                            new_row = {
+                                "ID": new_id,
+                                "Loại văn bản": di_loai,
+                                "Tiêu đề / Trích yếu dự thảo": di_title.strip(),
+                                "Nội dung chỉ đạo soạn thảo": di_instruction.strip(),
+                                "Hạn hoàn thành": deadline_str,
+                                "Lãnh đạo giao việc": di_leader,
+                                "Chuyên viên chủ trì": di_main_staff,
+                                "Chuyên viên phối hợp": coop_str,
+                                "Email chuyên viên": ", ".join(all_emails),
+                                "File tài liệu giao việc": ref_fname,
+                                "Trạng thái xử lý": "Chờ chuyên viên nhận việc",
+                                "Báo cáo của chuyên viên": "",
+                                "File dự thảo nộp": "",
+                                "Hướng xử lý tiếp theo": "",
+                                "Ý kiến chỉ đạo của Lãnh đạo": "",
+                                "Thời gian cập nhật": datetime.now().strftime("%d/%m/%Y %H:%M")
+                            }
+
+                            df_cur = read_cv_di_excel()
+                            df_cur = pd.concat([pd.DataFrame([new_row]), df_cur], ignore_index=True)
+                            if save_cv_di_excel(df_cur):
+                                subj = f"📝 [P.HCTH - GIAO SOẠN {di_loai.upper()}] {di_title.strip()[:80]}"
+                                body = f"""Kính gửi Anh/Chị {di_main_staff},
+
+{di_leader} vừa giao nhiệm vụ soạn thảo văn bản đi trên hệ thống UMP Smart:
+- Loại văn bản: {di_loai}
+- Tiêu đề / Trích yếu: {di_title.strip()}
+- Chuyên viên chủ trì: {di_main_staff}
+- Phối hợp: {coop_str or 'Không'}
+- Hạn trình dự thảo: {deadline_str or 'Theo chỉ đạo'}
+- Nội dung chỉ đạo: {di_instruction.strip()}
+
+Vui lòng truy cập cổng thông tin {PORTAL_URL} (mục Công văn -> chọn 'Công văn đi' -> 'Chuyên viên soạn & Trình') để xác nhận nhận việc và nộp dự thảo.
+
+Trân trọng.
+"""
+                                m_ok, m_msg = send_system_email(all_emails, subj, body)
+                                zalo_msg = (
+                                    f"📝 GIAO SOẠN THẢO {di_loai.upper()} ĐI\n"
+                                    f"- Tiêu đề: {di_title.strip()}\n"
+                                    f"- Chỉ đạo: {di_instruction.strip()}\n"
+                                    f"- Chủ trì: {di_main_staff}" + (f" | Phối hợp: {coop_str}" if coop_str else "") + "\n"
+                                    f"- Hạn trình dự thảo: {deadline_str or 'Theo chỉ đạo'}\n"
+                                    f"👉 Xác nhận & nộp dự thảo tại: {PORTAL_URL}"
+                                )
+                                st.session_state["cv_di_ld_banner"] = {
+                                    "title": f"✅ Đã giao nhiệm vụ soạn thảo '{di_title.strip()}' cho {di_main_staff}!",
+                                    "mail_ok": m_ok,
+                                    "mail_msg": m_msg,
+                                    "zalo_msg": zalo_msg
+                                }
+                                st.rerun()
+
+        # --- SUB-TAB 1.2: LÃNH ĐẠO XÉT DUYỆT DỰ THẢO & TRẢ VỀ CHỈ ĐẠO ---
+        with sub_di_2:
+            st.markdown('<div class="table-title">✅ Xét duyệt dự thảo của Chuyên viên & Chỉ đạo bước tiếp theo</div>', unsafe_allow_html=True)
+            wait_approve_df = df_cv_di[df_cv_di["Trạng thái xử lý"] == "Chờ Lãnh đạo xét duyệt"].copy() if not df_cv_di.empty else pd.DataFrame()
+
+            if wait_approve_df.empty:
+                st.info("Hiện không có dự thảo văn bản đi nào đang chờ Lãnh đạo xét duyệt.")
+            else:
+                for idx, row in wait_approve_df.iterrows():
+                    did = row["ID"]
+                    with st.container(border=True):
+                        st.markdown(f"#### 📄 [{row['Loại văn bản']}] {row['Tiêu đề / Trích yếu dự thảo']}")
+                        st.markdown(f"**Chuyên viên chủ trì:** `{row['Chuyên viên chủ trì']}` | **Hạn trình:** `{row['Hạn hoàn thành'] or 'Không ấn định'}` | **Cập nhật lúc:** `{row['Thời gian cập nhật']}`")
+                        st.markdown(f"**Chỉ đạo ban đầu:** {row['Nội dung chỉ đạo soạn thảo']}")
+                        st.info(f"**💬 Báo cáo / Ghi chú của chuyên viên:** {row['Báo cáo của chuyên viên'] or '(Không có ghi chú kèm theo)'}")
+
+                        draft_file = row.get("File dự thảo nộp", "")
+                        if draft_file:
+                            f_bytes = download_file_from_onedrive(DRAFT_CV_DI_FOLDER_PATH, draft_file)
+                            if f_bytes:
+                                st.download_button(
+                                    label=f"⬇️ Tải file dự thảo về đọc ({draft_file})",
+                                    data=f_bytes,
+                                    file_name=draft_file,
+                                    type="primary",
+                                    key=f"dl_di_draft_{did}"
+                                )
+
+                        st.markdown("---")
+                        c_dec1, c_dec2 = st.columns([1.3, 1.7])
+                        with c_dec1:
+                            next_action = st.selectbox(
+                                "Kết quả xét duyệt & Bước tiếp theo:",
+                                [
+                                    "🔄 Trả về chỉnh sửa / làm lại dự thảo",
+                                    "📨 Đồng ý dự thảo - Giao lấy ý kiến đơn vị khác",
+                                    "🖋️ Đồng ý dự thảo - Giao hoàn thiện trình ký / ban hành",
+                                    "✅ Đã hoàn thành / Đã ban hành chính thức"
+                                ],
+                                key=f"sel_di_next_{did}"
+                            )
+                        with c_dec2:
+                            ld_feedback = st.text_area(
+                                "Ý kiến góp ý / Chỉ đạo bước tiếp theo cho chuyên viên (*):",
+                                placeholder="Nhập nội dung cần sửa, danh sách đơn vị cần gửi lấy ý kiến, hoặc hướng dẫn trình ký ban hành...",
+                                height=90,
+                                key=f"txt_di_fb_{did}"
+                            )
+
+                        if st.button("📤 Xác nhận duyệt & Gửi chỉ đạo về cho Chuyên viên", type="primary", key=f"btn_di_approve_{did}"):
+                            if "chỉnh sửa" in next_action and not ld_feedback.strip():
+                                st.warning("⚠️ Vui lòng nhập nội dung góp ý chỉnh sửa để chuyên viên thực hiện.")
+                            else:
+                                with st.spinner("Đang lưu kết quả xét duyệt và thông báo cho chuyên viên..."):
+                                    if "chỉnh sửa" in next_action:
+                                        new_st = "Yêu cầu chỉnh sửa / làm lại"
+                                    elif "lấy ý kiến" in next_action:
+                                        new_st = "Đang lấy ý kiến đơn vị khác"
+                                    elif "trình ký" in next_action:
+                                        new_st = "Đang hoàn thiện trình ký / ban hành"
+                                    else:
+                                        new_st = "Đã hoàn thành / Ban hành"
+
+                                    df_cur = read_cv_di_excel()
+                                    m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(did)].tolist()
+                                    if m_idx:
+                                        ri = m_idx[0]
+                                        df_cur.at[ri, "Trạng thái xử lý"] = new_st
+                                        df_cur.at[ri, "Hướng xử lý tiếp theo"] = next_action
+                                        df_cur.at[ri, "Ý kiến chỉ đạo của Lãnh đạo"] = ld_feedback.strip()
+                                        df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                                        if save_cv_di_excel(df_cur):
+                                            rec_emails = [e.strip() for e in row.get("Email chuyên viên", "").split(",") if "@" in e]
+                                            if not rec_emails:
+                                                fb_e = staff_email_map.get(row["Chuyên viên chủ trì"], "")
+                                                if fb_e:
+                                                    rec_emails = [fb_e]
+
+                                            subj = f"📌 [KẾT QUẢ DUYỆT {row['Loại văn bản'].upper()}] {row['Tiêu đề / Trích yếu dự thảo'][:70]}"
+                                            body = f"""Kính gửi Anh/Chị {row['Chuyên viên chủ trì']},
+
+{row['Lãnh đạo giao việc']} vừa xét duyệt dự thảo văn bản đi của bạn:
+- Văn bản: [{row['Loại văn bản']}] {row['Tiêu đề / Trích yếu dự thảo']}
+- Kết quả & Bước tiếp theo: {next_action}
+- Ý kiến chỉ đạo của Lãnh đạo: {ld_feedback.strip() or '(Đồng ý theo dự thảo)'}
+
+Vui lòng truy cập {PORTAL_URL} (mục Công văn -> 'Công văn đi' -> 'Chuyên viên soạn & Trình') để xem chi tiết và thực hiện bước tiếp theo.
+
+Trân trọng.
+"""
+                                            ok_m, msg_m = send_system_email(rec_emails, subj, body)
+                                            zalo_msg = (
+                                                f"📌 KẾT QUẢ DUYỆT DỰ THẢO {row['Loại văn bản'].upper()}\n"
+                                                f"- Văn bản: {row['Tiêu đề / Trích yếu dự thảo']}\n"
+                                                f"- Chuyên viên: {row['Chuyên viên chủ trì']}\n"
+                                                f"- Chỉ đạo tiếp theo: {next_action}\n"
+                                                f"- Nội dung góp ý: {ld_feedback.strip() or 'Đồng ý theo dự thảo.'}\n"
+                                                f"👉 Chi tiết tại: {PORTAL_URL}"
+                                            )
+                                            st.session_state["cv_di_ld_banner"] = {
+                                                "title": f"✅ Đã trả kết quả '{next_action}' cho chuyên viên {row['Chuyên viên chủ trì']}!",
+                                                "mail_ok": ok_m,
+                                                "mail_msg": msg_m,
+                                                "zalo_msg": zalo_msg
+                                            }
                                             st.rerun()
 
-# ==============================================================================
-# TAB 4: TRA CỨU & THỐNG KÊ TỔNG HỢP
-# ==============================================================================
-elif menu_cv == "📊 Tra cứu & Thống kê":
-    if not check_vanban_auth(require_leader=False):
-        st.stop()
+    # --------------------------------------------------------------------------
+    # TAB 2 (CV ĐI): CHUYÊN VIÊN NHẬN VIỆC, SOẠN THẢO & NỘP DỰ THẢO
+    # --------------------------------------------------------------------------
+    elif menu_cv_di.startswith("✍️ Chuyên viên soạn & Trình"):
+        if not check_vanban_auth(require_leader=False):
+            st.stop()
 
-    st.markdown('<div class="table-title">📊 Bảng tổng hợp theo dõi Công văn đến P.HCTH</div>', unsafe_allow_html=True)
+        if "cv_di_staff_msg" in st.session_state:
+            st.success(st.session_state.pop("cv_di_staff_msg"))
 
-    if df_cv.empty:
-        st.info("Chưa có dữ liệu công văn.")
+        st.markdown('<div class="table-title">✍️ Nhiệm vụ soạn thảo & Trình duyệt Công văn đi</div>', unsafe_allow_html=True)
+        filter_staff = st.selectbox("Lọc theo Chuyên viên:", ["Tất cả chuyên viên"] + uploader_names, key="flt_di_staff")
+
+        active_di_df = df_cv_di[df_cv_di["Trạng thái xử lý"] != "Đã hoàn thành / Ban hành"].copy() if not df_cv_di.empty else pd.DataFrame()
+        if filter_staff != "Tất cả chuyên viên" and not active_di_df.empty:
+            active_di_df = active_di_df[
+                (active_di_df["Chuyên viên chủ trì"] == filter_staff) |
+                (active_di_df["Chuyên viên phối hợp"].str.contains(re.escape(filter_staff), na=False))
+            ]
+
+        if active_di_df.empty:
+            st.success("🎉 Không có nhiệm vụ soạn thảo văn bản đi nào đang tồn đọng!")
+        else:
+            for idx, row in active_di_df.iterrows():
+                did = row["ID"]
+                cur_st = row["Trạng thái xử lý"]
+                with st.container(border=True):
+                    col_l, col_r = st.columns([1.15, 1.35])
+                    with col_l:
+                        st.markdown(f"#### 📄 [{row['Loại văn bản']}] {row['Tiêu đề / Trích yếu dự thảo']}")
+                        st.markdown(f"**Trạng thái:** :orange[**{cur_st}**]")
+                        st.markdown(f"**Lãnh đạo giao:** `{row['Lãnh đạo giao việc']}` | **Chủ trì:** `{row['Chuyên viên chủ trì']}`")
+                        if row.get("Chuyên viên phối hợp"):
+                            st.markdown(f"**Phối hợp:** `{row['Chuyên viên phối hợp']}`")
+                        st.markdown(f"**Hạn trình:** `{row['Hạn hoàn thành'] or 'Không ấn định'}`")
+                        st.markdown(f"**Chỉ đạo ban đầu:** {row['Nội dung chỉ đạo soạn thảo']}")
+
+                        if row.get("Hướng xử lý tiếp theo") or row.get("Ý kiến chỉ đạo của Lãnh đạo"):
+                            st.warning(
+                                f"**📌 Chỉ đạo mới nhất từ Lãnh đạo ({row.get('Hướng xử lý tiếp theo', '')}):**\n\n"
+                                f"{row.get('Ý kiến chỉ đạo của Lãnh đạo', '')}"
+                            )
+
+                        ref_f = row.get("File tài liệu giao việc", "")
+                        if ref_f:
+                            ref_bytes = download_file_from_onedrive(DRAFT_CV_DI_FOLDER_PATH, ref_f)
+                            if ref_bytes:
+                                st.download_button(
+                                    label=f"⬇️ Tải tài liệu gợi ý ({ref_f})",
+                                    data=ref_bytes,
+                                    file_name=ref_f,
+                                    key=f"dl_di_ref_{did}"
+                                )
+
+                        if cur_st == "Chờ chuyên viên nhận việc":
+                            if st.button("✅ Xác nhận đã nhận nhiệm vụ", type="primary", key=f"ack_di_{did}"):
+                                df_cur = read_cv_di_excel()
+                                m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(did)].tolist()
+                                if m_idx:
+                                    df_cur.at[m_idx[0], "Trạng thái xử lý"] = "Đang soạn thảo dự thảo"
+                                    df_cur.at[m_idx[0], "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                                    if save_cv_di_excel(df_cur):
+                                        st.session_state["cv_di_staff_msg"] = f"✅ Đã xác nhận nhận việc soạn thảo '{row['Tiêu đề / Trích yếu dự thảo']}'."
+                                        st.rerun()
+
+                    with col_r:
+                        st.markdown("**📤 Nộp bản dự thảo / Báo cáo kết quả bước tiếp theo trình Lãnh đạo**")
+                        rep_note = st.text_area(
+                            "Nội dung trình duyệt / Kết quả lấy ý kiến / Số văn bản ban hành:",
+                            value=row.get("Báo cáo của chuyên viên", ""),
+                            height=85,
+                            key=f"rep_di_note_{did}"
+                        )
+                        up_draft = st.file_uploader(
+                            "Đính kèm file dự thảo hoặc bản đã hoàn thiện (Word, PDF, Excel...):",
+                            type=["docx", "doc", "pdf", "xlsx", "xls", "zip"],
+                            key=f"up_di_file_{did}"
+                        )
+                        if row.get("File dự thảo nộp"):
+                            st.caption(f"📎 File đã nộp trước đó: `{row['File dự thảo nộp']}`")
+
+                        b_sub1, b_sub2 = st.columns([1.4, 1.2])
+                        with b_sub1:
+                            send_to_ld = st.button("📤 Trình Lãnh đạo xét duyệt", type="primary", key=f"sub_di_ld_{did}")
+                        with b_sub2:
+                            mark_done = st.button("🏁 Xác nhận đã ban hành xong", key=f"done_di_{did}")
+
+                        if send_to_ld:
+                            if not rep_note.strip() and up_draft is None and not row.get("File dự thảo nộp"):
+                                st.warning("⚠️ Vui lòng đính kèm file dự thảo hoặc nhập nội dung trình duyệt.")
+                            else:
+                                with st.spinner("Đang tải dự thảo lên hệ thống và gửi thông báo cho Lãnh đạo..."):
+                                    stored_draft = row.get("File dự thảo nộp", "")
+                                    if up_draft is not None:
+                                        stored_draft = f"{did}_DUTHAO_{up_draft.name}"
+                                        upload_file_to_onedrive(
+                                            up_draft.getvalue(),
+                                            DRAFT_CV_DI_FOLDER_PATH,
+                                            stored_draft,
+                                            up_draft.type or "application/octet-stream"
+                                        )
+
+                                    df_cur = read_cv_di_excel()
+                                    m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(did)].tolist()
+                                    if m_idx:
+                                        ri = m_idx[0]
+                                        df_cur.at[ri, "Trạng thái xử lý"] = "Chờ Lãnh đạo xét duyệt"
+                                        df_cur.at[ri, "Báo cáo của chuyên viên"] = rep_note.strip()
+                                        df_cur.at[ri, "File dự thảo nộp"] = stored_draft
+                                        df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                                        if save_cv_di_excel(df_cur):
+                                            ld_name = row.get("Lãnh đạo giao việc", "")
+                                            ld_email = staff_email_map.get(ld_name, "")
+                                            m_note = ""
+                                            if ld_email and "@" in ld_email:
+                                                subj = f"📑 [CHỜ DUYỆT DỰ THẢO {row['Loại văn bản'].upper()}] {row['Tiêu đề / Trích yếu dự thảo'][:70]}"
+                                                body = f"""Kính gửi {ld_name},
+
+Chuyên viên {row['Chuyên viên chủ trì']} vừa trình dự thảo văn bản đi lên hệ thống:
+- Loại văn bản: {row['Loại văn bản']}
+- Tiêu đề / Trích yếu: {row['Tiêu đề / Trích yếu dự thảo']}
+- Nội dung trình: {rep_note.strip() or '(Đính kèm file dự thảo)'}
+- File đính kèm: {stored_draft or 'Không có'}
+
+Kính mời Lãnh đạo truy cập {PORTAL_URL} (mục Công văn -> 'Công văn đi' -> 'Lãnh đạo giao & Duyệt') để tải file đọc và phê duyệt.
+
+Trân trọng.
+"""
+                                                ok_m, msg_m = send_system_email([ld_email], subj, body)
+                                                m_note = f" ({msg_m})" if ok_m else f" (⚠️ {msg_m})"
+                                            else:
+                                                m_note = f" (⚠️ Chưa có email của '{ld_name}' trong file nhân sự)"
+                                            st.session_state["cv_di_staff_msg"] = f"📤 Đã gửi dự thảo '{row['Tiêu đề / Trích yếu dự thảo']}' trình {ld_name}{m_note}"
+                                            st.rerun()
+
+                        if mark_done:
+                            df_cur = read_cv_di_excel()
+                            m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(did)].tolist()
+                            if m_idx:
+                                ri = m_idx[0]
+                                df_cur.at[ri, "Trạng thái xử lý"] = "Đã hoàn thành / Ban hành"
+                                if rep_note.strip():
+                                    df_cur.at[ri, "Báo cáo của chuyên viên"] = rep_note.strip()
+                                df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                                if save_cv_di_excel(df_cur):
+                                    st.session_state["cv_di_staff_msg"] = f"🏁 Đã cập nhật hoàn thành / ban hành cho '{row['Tiêu đề / Trích yếu dự thảo']}'."
+                                    st.rerun()
+
+    # --------------------------------------------------------------------------
+    # TAB 3 (CV ĐI): SỔ THEO DÕI & TRA CỨU TỔNG HỢP
+    # --------------------------------------------------------------------------
     else:
-        m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric("Tổng số CV", len(df_cv))
-        m2.metric("Chờ phân công", len(df_cv[df_cv["Trạng thái xử lý"] == "Chờ Lãnh đạo phòng phân công"]))
-        m3.metric("CV đang làm", len(df_cv[df_cv["Trạng thái xử lý"].isin(["Chờ chuyên viên nhận", "Đã nhận thông tin", "Đang xử lý", "Yêu cầu chỉnh sửa lại"])]))
-        m4.metric("Chờ Lãnh đạo duyệt", len(df_cv[df_cv["Trạng thái xử lý"] == "Chờ Lãnh đạo duyệt"]))
-        m5.metric("Đã hoàn thành", len(df_cv[df_cv["Trạng thái xử lý"] == "Đã hoàn thành"]))
+        if not check_vanban_auth(require_leader=False):
+            st.stop()
 
-        search_kw = st.text_input("🔍 Tìm kiếm nhanh theo Số đến, Số ký hiệu, Trích yếu hoặc Tên chuyên viên:")
-        df_disp = df_cv.copy()
-        if search_kw.strip():
-            kw = search_kw.strip().lower()
-            df_disp = df_disp[df_disp.apply(lambda r: any(kw in str(v).lower() for v in r.values), axis=1)]
+        st.markdown('<div class="table-title">📋 Sổ theo dõi & Tra cứu tiến độ Công văn đi</div>', unsafe_allow_html=True)
+        if df_cv_di.empty:
+            st.info("Chưa có dữ liệu Công văn đi nào trên hệ thống.")
+        else:
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Tổng CV đi", len(df_cv_di))
+            m2.metric("Đang soạn / Xử lý tiếp", num_di_in_progress)
+            m3.metric("Chờ Lãnh đạo duyệt", num_di_wait_approve)
+            m4.metric("Đã hoàn thành / Ban hành", len(df_cv_di[df_cv_di["Trạng thái xử lý"] == "Đã hoàn thành / Ban hành"]))
 
-        cols_show = [
-            "Số đến", "Ngày đến", "Số ký hiệu", "Cơ quan ban hành", "Trích yếu nội dung",
-            "Phân loại yêu cầu", "Hạn nội bộ phòng", "Chuyên viên chủ trì",
-            "Trạng thái xử lý", "Ghi chú tiến độ", "Ý kiến duyệt của Lãnh đạo"
-        ]
-        avail_show = [c for c in cols_show if c in df_disp.columns]
-        st.dataframe(df_disp[avail_show], use_container_width=True, hide_index=True)
+            f1, f2, f3 = st.columns([1.2, 1.2, 1.6])
+            with f1:
+                flt_loai = st.selectbox("Lọc theo Loại văn bản:", ["Tất cả"] + sorted(df_cv_di["Loại văn bản"].unique().tolist()), key="s_di_loai")
+            with f2:
+                flt_st = st.selectbox("Lọc theo Trạng thái:", ["Tất cả"] + sorted(df_cv_di["Trạng thái xử lý"].unique().tolist()), key="s_di_st")
+            with f3:
+                kw_di = st.text_input("Tìm kiếm từ khóa tiêu đề / chuyên viên:", key="s_di_kw")
 
-        out_xls = BytesIO()
-        with pd.ExcelWriter(out_xls, engine="openpyxl") as writer:
-            df_disp[avail_show].to_excel(writer, index=False)
-        st.download_button(
-            "⬇️ Tải bảng theo dõi công văn (Excel)",
-            data=out_xls.getvalue(),
-            file_name=f"Theo_doi_cong_van_PHCTH_{datetime.now().strftime('%Y%m%d')}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
+            view_di = df_cv_di.copy()
+            if flt_loai != "Tất cả":
+                view_di = view_di[view_di["Loại văn bản"] == flt_loai]
+            if flt_st != "Tất cả":
+                view_di = view_di[view_di["Trạng thái xử lý"] == flt_st]
+            if kw_di.strip():
+                k = kw_di.strip().lower()
+                view_di = view_di[
+                    view_di["Tiêu đề / Trích yếu dự thảo"].str.lower().str.contains(k, na=False) |
+                    view_di["Chuyên viên chủ trì"].str.lower().str.contains(k, na=False)
+                ]
+
+            cols_show = [
+                "Loại văn bản", "Tiêu đề / Trích yếu dự thảo", "Lãnh đạo giao việc",
+                "Chuyên viên chủ trì", "Hạn hoàn thành", "Trạng thái xử lý",
+                "Hướng xử lý tiếp theo", "Ý kiến chỉ đạo của Lãnh đạo", "Thời gian cập nhật"
+            ]
+            st.dataframe(view_di[cols_show], use_container_width=True, hide_index=True)
+
+            out_di_xls = BytesIO()
+            with pd.ExcelWriter(out_di_xls, engine="openpyxl") as writer:
+                view_di[cols_show].to_excel(writer, index=False)
+            st.download_button(
+                "⬇️ Tải bảng theo dõi công văn đi (Excel)",
+                data=out_di_xls.getvalue(),
+                file_name=f"Theo_doi_cong_van_di_PHCTH_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
 
 st.markdown("---")
 st.markdown("Copyright © 2026 Bản quyền thuộc về - Phòng Hành chính Tổng hợp, Đại học Y Dược TPHCM")
