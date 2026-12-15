@@ -1021,4 +1021,4 @@ elif menu_cv == "📊 Tra cứu & Thống kê":
         )
 
 st.markdown("---")
-st.markdown("Copyright © 2026 Bản quyền thuộc về TS. Đào Hồng Nam - Phòng Hành chính Tổng hợp, Đại học Y Dược TPHCM")
+st.markdown("Copyright © 2026 Bản quyền thuộc về - Phòng Hành chính Tổng hợp, Đại học Y Dược TPHCM")
