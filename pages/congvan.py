@@ -2239,6 +2239,3 @@ else:
 
 st.markdown("---")
 st.markdown("Copyright © 2026 Bản quyền thuộc về - Phòng Hành chính Tổng hợp, Đại học Y Dược TPHCM")
-
-st.markdown("---")
-st.markdown("Copyright © 2026 Bản quyền thuộc về - Phòng Hành chính Tổng hợp, Đại học Y Dược TPHCM")
