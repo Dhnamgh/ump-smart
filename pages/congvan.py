@@ -370,24 +370,45 @@ def analyze_pdf_with_gemini(pdf_bytes: bytes) -> dict:
         contents = []
         max_pages = min(len(doc), 4)
         for i in range(max_pages):
-            pix = doc[i].get_pixmap(dpi=150)
+            dpi_val = 250 if i == 0 else 150
+            pix = doc[i].get_pixmap(dpi=dpi_val)
             img_bytes = pix.tobytes("png")
             contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/png"))
 
         prompt = """
-        Bạn là trợ lý hành chính tại Trường Đại học Y Dược TPHCM (UMP). Hãy đọc kỹ các trang ảnh của công văn đến này (bao gồm cả dấu công văn đến màu đỏ/xanh và chữ viết tay bút phê của Ban Giám hiệu ở góc trên trang đầu) và trích xuất chính xác thành JSON với các trường sau:
+        Bạn là trợ lý hành chính chuyên nghiệp tại Trường Đại học Y Dược TPHCM (UMP). Hãy đọc kỹ các trang ảnh của công văn đến này (đặc biệt là dấu công văn đến màu đỏ và phần chữ viết tay bút phê màu xanh của Ban Giám hiệu ở mục 'Chuyển:') và trích xuất chính xác thành JSON.
 
+        TỪ ĐIỂN VIẾT TẮT BÚT PHÊ VIẾT TAY CỦA BGH ĐHYD TPHCM (BẮT BUỘC ĐỐI CHIẾU KHI ĐỌC CHỮ VIẾT TAY):
+        - "ĐU" (nét chữ Đ viết thảo dễ nhầm thành A -> TUYỆT ĐỐI không đọc là AU) = Đảng ủy
+        - "BGH" = Ban Giám hiệu
+        - "BVĐHYD" hoặc "BV DHYD" = Bệnh viện Đại học Y Dược
+        - "Ban ĐH" / "Ban ĐH Tạm thời" (nét H viết thảo dễ nhầm thành T -> không đọc là Ban ĐT) = Ban điều hành / Ban điều hành tạm thời
+        - "P.HCTH", "HCTH", "PHCTH", "HC", "P.HC" (viết dính nét rất dễ nhầm thành P.TcH hoặc HTCH) = P.HCTH (Phòng Hành chính Tổng hợp)
+        - "ĐV trực thuộc" / "ĐVTT" / "đơn vị trực thuộc" (nét chữ 'trực thuộc' viết thảo dễ nhầm thành 'Tuy (Thuốc)' -> TUYỆT ĐỐI không đọc là Thuốc) = Đơn vị trực thuộc
+        - "các phòng" / "các P." / "P. chức năng" (thường viết ở dòng thứ hai bên dưới chữ 'Chuyển:' cạnh P.HCTH) = các phòng
+        - "các khoa" / "các trường" / "các trung tâm" = các khoa / các trường / các trung tâm
+        - "P.QTCSVC" / "QTCSVC" = P.QTCSVC
+        - "P.KHTC" / "KHTC" = P.KHTC
+        - "P.TCNS" / "TCNS" = P.TCNS
+        - "P.ĐTĐH" / "ĐTĐH" = P.ĐTĐH
+        - "P.SĐH" / "SĐH" = P.SĐH
+        - "P.CTSV" / "CTSV" = P.CTSV
+        - "P.KHCN" / "KHCN" = P.KHCN
+        - "P.HTQT" / "HTQT" = P.HTQT
+        - "P.ĐBCL" = P.ĐBCL
+
+        Trả về JSON với ĐÚNG các trường sau:
         {
-          "so_den": "Số đến trên dấu công văn đến của ĐHYD TPHCM (chỉ lấy số, ví dụ: 5533 hoặc 5430)",
+          "so_den": "Số đến trên dấu công văn đến của ĐHYD TPHCM (chỉ lấy số, ví dụ: 6013)",
           "ngay_den": "Ngày đến trên dấu công văn đến định dạng DD/MM/YYYY",
-          "so_ky_hieu": "Số và ký hiệu văn bản (ví dụ: 8569/BYT-VPB)",
-          "co_quan_ban_hanh": "Tên cơ quan ban hành văn bản (ví dụ: Bộ Y tế, Quỹ Phòng bệnh...)",
+          "so_ky_hieu": "Số và ký hiệu văn bản (ví dụ: 199/GM-BCNYT)",
+          "co_quan_ban_hanh": "Tên cơ quan ban hành văn bản",
           "trich_yeu": "Tóm tắt ngắn gọn trích yếu nội dung chính của công văn",
-          "dau_moi_bgh": "Đọc đơn vị được BGH phê làm ĐẦU MỐI chính (ví dụ: P.HCTH, HC, Phòng QTCSVC...)",
-          "don_vi_phoi_hop": "Đọc các đơn vị khác (không phải đầu mối) được BGH phê chuyển phối hợp hoặc đánh dấu trên dấu công văn đến (nếu không có thì để trống chuỗi rỗng)",
+          "dau_moi_bgh": "Đơn vị được BGH phê làm ĐẦU MỐI chính (nếu chỉ liệt kê nhiều đơn vị ngang hàng thì ghi đơn vị đứng đầu hoặc đơn vị có chú thích hành động chính, đối chiếu từ điển trên)",
+          "don_vi_phoi_hop": "Đọc TẤT CẢ các dòng viết tay ở mục 'Chuyển:' (cả dòng 1 lẫn dòng 2 bên dưới) trừ đơn vị đã ghi ở dau_moi_bgh, đối chiếu kỹ từ điển trên để không nhầm 'ĐV trực thuộc' thành 'Thuốc' và không bỏ sót 'các phòng'.",
           "phan_loai_yeu_cau": "Chọn 1 trong 4 nhóm: 'Lập Kế hoạch / Tổ chức', 'Lập Báo cáo tổng hợp', 'Ký xác nhận / Tiếp nhận tài liệu', 'Gửi đơn vị để biết / Lưu'",
-          "noi_dung_can_lam": "Nêu rõ cụ thể phải làm gì theo nội dung công văn",
-          "han_hoan_thanh": "Thời hạn hoàn thành kế hoạch/báo cáo ghi trong công văn định dạng DD/MM/YYYY (nếu công văn không ghi hạn ngày cụ thể thì để trống chuỗi rỗng)"
+          "noi_dung_can_lam": "Nêu rõ cụ thể phải làm gì theo nội dung công văn (kết hợp cả ghi chú trong ngoặc của BGH nếu có)",
+          "han_hoan_thanh": "Thời hạn hoàn thành kế hoạch/báo cáo/ngày họp ghi trong công văn định dạng DD/MM/YYYY (nếu không ghi ngày cụ thể thì để trống chuỗi rỗng)"
         }
         Chỉ trả về duy nhất JSON hợp lệ, không thêm giải thích markdown.
         """
