@@ -7,6 +7,9 @@ import unicodedata
 import requests
 import msal
 import smtplib
+from docx import Document
+from docx.shared import Pt
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from io import BytesIO
@@ -514,6 +517,10 @@ st.sidebar.markdown("---")
 # ##############################################################################
 if cv_mode == "📥 Công văn đến":
     df_cv = read_congvan_excel()
+    if not df_cv.empty:
+        df_cv["_id_num"] = pd.to_numeric(df_cv["ID"], errors="coerce").fillna(0)
+        df_cv["_dt_upd"] = pd.to_datetime(df_cv["Thời gian cập nhật"], format="%d/%m/%Y %H:%M", errors="coerce")
+        df_cv = df_cv.sort_values(by=["_id_num", "_dt_upd"], ascending=[False, False]).drop(columns=["_id_num", "_dt_upd"]).reset_index(drop=True)
 
     # Lọc các công văn có HC hoặc HCTH ở Đầu mối BGH phê duyệt HOẶC Đơn vị phối hợp / Nhận biết
     def get_pending_assign_df(df_in: pd.DataFrame) -> pd.DataFrame:
@@ -542,7 +549,7 @@ if cv_mode == "📥 Công văn đến":
 
     menu_cv = st.sidebar.radio(
         "Chức năng Công văn đến",
-        ["📥 Tiếp nhận & AI đọc CV", lbl_lanh_dao, lbl_chuyen_vien, "📊 Tra cứu & Thống kê"],
+        ["📥 Tiếp nhận & AI đọc CV", lbl_lanh_dao, lbl_chuyen_vien, "📊 Tra cứu & Thống kê", "📄 Tóm tắt văn bản"],
         label_visibility="collapsed",
         key="menu_cv_den"
     )
@@ -1590,6 +1597,150 @@ Trân trọng.
                 file_name=f"Theo_doi_cong_van_di_PHCTH_{datetime.now().strftime('%Y%m%d')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
+# --------------------------------------------------------------------------
+    # TAB 5: TÓM TẮT VĂN BẢN (CHỈ DÙNG BỘ NHỚ TẠM - KHÔNG LƯU ONEDRIVE)
+    # --------------------------------------------------------------------------
+    elif menu_cv == "📄 Tóm tắt văn bản":
+        st.markdown('<div class="table-title">📄 Tóm tắt văn bản nhanh bằng AI (PDF / Word)</div>', unsafe_allow_html=True)
+        st.caption("ℹ️ File tải lên chỉ xử lý tạm thời trong bộ nhớ để AI tóm tắt — không lưu lên OneDrive hay ghi vào sổ công văn.")
 
+        def _summarize_doc_with_gemini(file_bytes: bytes, filename: str) -> dict:
+            api_key = st.secrets.get("gemini", {}).get("api_key", "")
+            if not api_key:
+                st.error("⚠️ Chưa cấu hình [gemini] api_key trong Secrets.")
+                return {}
+
+            contents = []
+            if filename.lower().endswith(".pdf"):
+                doc = fitz.open(stream=file_bytes, filetype="pdf")
+                for i in range(min(len(doc), 10)):
+                    pix = doc[i].get_pixmap(dpi=150)
+                    contents.append(types.Part.from_bytes(data=pix.tobytes("png"), mime_type="image/png"))
+            elif filename.lower().endswith(".docx"):
+                wdoc = Document(BytesIO(file_bytes))
+                doc_text = "\n".join([p.text for p in wdoc.paragraphs if p.text.strip()])
+                if not doc_text.strip():
+                    st.warning("Không đọc được nội dung chữ trong file Word này.")
+                    return {}
+                contents.append(f"Nội dung văn bản:\n{doc_text}")
+            else:
+                st.warning("Hiện chỉ hỗ trợ file .pdf hoặc .docx.")
+                return {}
+
+            prompt = """
+            Bạn là trợ lý hành chính chuyên nghiệp tại Trường Đại học Y Dược TPHCM (UMP).
+            Hãy đọc kỹ văn bản đính kèm và tóm tắt thành 2 phiên bản dưới dạng JSON với ĐÚNG 3 khóa sau:
+            {
+              "tieu_de": "Tên ngắn gọn của văn bản (Số ký hiệu nếu có + trích yếu chính)",
+              "tom_tat_ngan": "Bản tóm tắt NGẮN (khoảng 4-6 dòng gạch đầu dòng súc tích): nêu rõ cơ quan ban hành, mục đích chính, yêu cầu/hành động cần làm, thời hạn (nếu có). Phù hợp để gửi nhanh qua Zalo hoặc báo cáo nhanh Lãnh đạo.",
+              "tom_tat_dai": "Bản tóm tắt DÀI (chi tiết, mạch lạc, chia rõ các mục: 1. Thông tin chung; 2. Bối cảnh & Mục đích; 3. Các nội dung/nhiệm vụ trọng tâm; 4. Tổ chức thực hiện, trách nhiệm các đơn vị; 5. Thời hạn & Lưu ý quan trọng)."
+            }
+            Chỉ trả về duy nhất JSON hợp lệ, không thêm giải thích markdown.
+            """
+            contents.append(prompt)
+
+            client = genai.Client(api_key=api_key)
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.2
+                )
+            )
+            return json.loads(response.text)
+
+        def _build_summary_docx(title: str, short_text: str, long_text: str, mode: str = "both") -> bytes:
+            doc = Document()
+            heading = doc.add_heading("BẢN TÓM TẮT VĂN BẢN", level=1)
+            heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+            p_title = doc.add_paragraph()
+            r_title = p_title.add_run(f"Văn bản: {title}")
+            r_title.bold = True
+            r_title.font.size = Pt(12)
+
+            p_time = doc.add_paragraph(f"Ngày tóm tắt: {datetime.now().strftime('%d/%m/%Y %H:%M')}")
+            p_time.runs[0].italic = True
+
+            if mode in ("short", "both"):
+                doc.add_heading("1. Tóm tắt ngắn (Báo cáo nhanh)", level=2)
+                for line in short_text.splitlines():
+                    if line.strip():
+                        doc.add_paragraph(line.strip())
+
+            if mode in ("long", "both"):
+                lbl = "2. Tóm tắt chi tiết" if mode == "both" else "1. Tóm tắt chi tiết"
+                doc.add_heading(lbl, level=2)
+                for line in long_text.splitlines():
+                    if line.strip():
+                        doc.add_paragraph(line.strip())
+
+            buf = BytesIO()
+            doc.save(buf)
+            return buf.getvalue()
+
+        up_sum_file = st.file_uploader(
+            "Chọn file văn bản cần tóm tắt (.pdf hoặc .docx):",
+            type=["pdf", "docx"],
+            key="tmp_sum_uploader"
+        )
+
+        if up_sum_file is not None:
+            f_key = f"{up_sum_file.name}_{up_sum_file.size}"
+            if st.button("🤖 Bắt đầu tóm tắt (2 phiên bản: Ngắn & Dài)", type="primary", key="btn_run_sum"):
+                with st.spinner("🤖 AI đang đọc văn bản và tạo 2 bản tóm tắt..."):
+                    try:
+                        res_sum = _summarize_doc_with_gemini(up_sum_file.getvalue(), up_sum_file.name)
+                        if res_sum:
+                            st.session_state["tmp_sum_result"] = res_sum
+                            st.session_state["tmp_sum_fkey"] = f_key
+                    except Exception as e:
+                        st.error(f"Lỗi AI tóm tắt văn bản: {e}")
+
+        if "tmp_sum_result" in st.session_state and st.session_state["tmp_sum_result"]:
+            res = st.session_state["tmp_sum_result"]
+            doc_title = clean_text(res.get("tieu_de", "Văn bản"))
+            sum_short = clean_text(res.get("tom_tat_ngan", ""))
+            sum_long = clean_text(res.get("tom_tat_dai", ""))
+
+            st.success(f"✅ Đã tóm tắt xong: **{doc_title}**")
+
+            t_short, t_long = st.tabs(["⚡ Phiên bản Ngắn", "📘 Phiên bản Dài (Chi tiết)"])
+            with t_short:
+                st.markdown(sum_short)
+                st.download_button(
+                    "⬇️ Tải bản tóm tắt Ngắn (.docx)",
+                    data=_build_summary_docx(doc_title, sum_short, sum_long, mode="short"),
+                    file_name=f"Tom_tat_ngan_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    key="dl_sum_short"
+                )
+            with t_long:
+                st.markdown(sum_long)
+                st.download_button(
+                    "⬇️ Tải bản tóm tắt Dài (.docx)",
+                    data=_build_summary_docx(doc_title, sum_short, sum_long, mode="long"),
+                    file_name=f"Tom_tat_dai_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    key="dl_sum_long"
+                )
+
+            st.markdown("---")
+            c_dl1, c_dl2 = st.columns([1.6, 1])
+            with c_dl1:
+                st.download_button(
+                    "📦 Tải cả 2 bản tóm tắt trong 1 file Word (.docx)",
+                    data=_build_summary_docx(doc_title, sum_short, sum_long, mode="both"),
+                    file_name=f"Tom_tat_van_ban_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    type="primary",
+                    key="dl_sum_both"
+                )
+            with c_dl2:
+                if st.button("🗑️ Xóa kết quả tạm", key="btn_clear_tmp_sum"):
+                    st.session_state.pop("tmp_sum_result", None)
+                    st.session_state.pop("tmp_sum_fkey", None)
+                    st.rerun()
 st.markdown("---")
 st.markdown("Copyright © 2026 Bản quyền thuộc về - Phòng Hành chính Tổng hợp, Đại học Y Dược TPHCM")
