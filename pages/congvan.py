@@ -7,13 +7,13 @@ import unicodedata
 import requests
 import msal
 import smtplib
-from docx import Document
-from docx.shared import Pt
-from docx.enum.text import WD_ALIGN_PARAGRAPH
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from io import BytesIO
 import fitz  # PyMuPDF
+from docx import Document
+from docx.shared import Pt
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from google import genai
 from google.genai import types
 
@@ -25,9 +25,14 @@ st.set_page_config(layout="wide", page_title="Quản lý Công văn - P.HCTH UMP
 # ==============================================================================
 st.markdown("""
 <style>
+/* Ẩn mục 'app' mặc định trên sidebar (nếu dùng multipage) */
+[data-testid="stSidebarNav"] ul li:first-child {
+    display: none !important;
+}
+
 .top-nav-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr;
     gap: 6px;
     width: 100%;
     margin-bottom: 10px;
@@ -99,7 +104,6 @@ section[data-testid="stSidebar"] div[role="radiogroup"] label p {
 </style>
 
 <div class="top-nav-grid">
-    <a href="./" target="_self" class="top-nav-btn">Điểm danh</a>
     <a href="./event" target="_self" class="top-nav-btn">Sự kiện</a>
     <a href="./ogsm" target="_self" class="top-nav-btn">OGSM</a>
     <a href="./congvan" target="_self" class="top-nav-btn active">Công văn</a>
@@ -181,9 +185,34 @@ def norm_name(s: str) -> str:
     return " ".join(s.split())
 
 def has_hc_or_hcth(text: str) -> bool:
-    """Nhận diện chính xác viết tắt HC, P.HC, HCTH, P.HCTH (không nhầm với từ khác)."""
+    """Nhận diện HC, P.HC, HCTH, P.HCTH và các lỗi OCR viết tay phổ biến (P.TcH, HTCH, PHCTH)."""
     t = unicodedata.normalize("NFC", clean_text(text)).lower()
-    return bool(re.search(r"(?<![a-zà-ỹ])(p\.\s*)?hc(th)?(?![a-zà-ỹ])", t))
+    t_no_dot = re.sub(r"[\.\s\-]+", " ", t)
+    if re.search(r"(?<![a-zà-ỹ])(p\s*)?hc(th)?(?![a-zà-ỹ])", t_no_dot):
+        return True
+    if re.search(r"(?<![a-zà-ỹ])(p\s*)?(h\s*t\s*c\s*h|t\s*c\s*h|p\s*h\s*c\s*t\s*h)(?![a-zà-ỹ])", t_no_dot):
+        return True
+    return False
+
+def sort_cv_newest_first(df_in: pd.DataFrame) -> pd.DataFrame:
+    """Sắp xếp Công văn đến mới nhất lên trên cùng (ID giảm dần + Thời gian cập nhật)."""
+    if df_in.empty:
+        return df_in
+    df_s = df_in.copy()
+    df_s["_id_num"] = pd.to_numeric(df_s["ID"], errors="coerce").fillna(0)
+    df_s["_dt_upd"] = pd.to_datetime(df_s["Thời gian cập nhật"], format="%d/%m/%Y %H:%M", errors="coerce")
+    df_s = df_s.sort_values(by=["_id_num", "_dt_upd"], ascending=[False, False]).drop(columns=["_id_num", "_dt_upd"])
+    return df_s.reset_index(drop=True)
+
+def sort_cv_di_newest_first(df_in: pd.DataFrame) -> pd.DataFrame:
+    """Sắp xếp Công văn đi mới nhất lên trên cùng (ID CVDI_YYYYMMDD_HHMMSS giảm dần + Thời gian cập nhật)."""
+    if df_in.empty:
+        return df_in
+    df_s = df_in.copy()
+    df_s["_dt_upd"] = pd.to_datetime(df_s["Thời gian cập nhật"], format="%d/%m/%Y %H:%M", errors="coerce")
+    df_s["_id_str"] = df_s["ID"].astype(str)
+    df_s = df_s.sort_values(by=["_dt_upd", "_id_str"], ascending=[False, False]).drop(columns=["_dt_upd", "_id_str"])
+    return df_s.reset_index(drop=True)
 
 def sort_staff_priority(df_staff: pd.DataFrame):
     """
@@ -360,7 +389,7 @@ def download_file_from_onedrive(folder_path: str, stored_filename: str) -> bytes
     return b""
 
 # ==============================================================================
-# 3. AI VISION BÓC TÁCH CÔNG VĂN PDF SCAN & BÚT PHÊ BGH
+# 3. AI VISION BÓC TÁCH, TÓM TẮT & SOẠN THẢO VĂN BẢN (GEMINI)
 # ==============================================================================
 def analyze_pdf_with_gemini(pdf_bytes: bytes) -> dict:
     api_key = st.secrets.get("gemini", {}).get("api_key", "")
@@ -430,6 +459,199 @@ def analyze_pdf_with_gemini(pdf_bytes: bytes) -> dict:
     except Exception as e:
         st.error(f"Lỗi AI phân tích văn bản: {e}")
         return {}
+
+def extract_text_from_uploaded_doc(file_bytes: bytes, filename: str) -> str:
+    """Đọc toàn bộ văn bản từ file tạm (.docx) trong bộ nhớ."""
+    if filename.lower().endswith(".docx"):
+        wdoc = Document(BytesIO(file_bytes))
+        parts = [p.text for p in wdoc.paragraphs if p.text.strip()]
+        for table in wdoc.tables:
+            for row in table.rows:
+                row_txt = " | ".join([c.text.strip() for c in row.cells if c.text.strip()])
+                if row_txt:
+                    parts.append(row_txt)
+        return "\n".join(parts)
+    return ""
+
+def summarize_document_with_gemini(file_bytes: bytes, filename: str) -> dict:
+    """AI đọc trực tiếp từ bộ nhớ tạm (RAM), không lưu lên OneDrive, trả về 2 bản tóm tắt Ngắn & Dài."""
+    api_key = st.secrets.get("gemini", {}).get("api_key", "")
+    if not api_key:
+        st.error("⚠️ Chưa cấu hình [gemini] api_key trong Secrets.")
+        return {}
+
+    contents = []
+    if filename.lower().endswith(".pdf"):
+        doc = fitz.open(stream=file_bytes, filetype="pdf")
+        for i in range(min(len(doc), 10)):
+            pix = doc[i].get_pixmap(dpi=150)
+            contents.append(types.Part.from_bytes(data=pix.tobytes("png"), mime_type="image/png"))
+    elif filename.lower().endswith(".docx"):
+        doc_text = extract_text_from_uploaded_doc(file_bytes, filename)
+        if not doc_text.strip():
+            st.warning("Không đọc được nội dung chữ trong file Word này.")
+            return {}
+        contents.append(f"Nội dung văn bản:\n{doc_text}")
+    else:
+        st.warning("Hiện chỉ hỗ trợ file .pdf hoặc .docx.")
+        return {}
+
+    prompt = """
+    Bạn là trợ lý hành chính chuyên nghiệp tại Trường Đại học Y Dược TPHCM (UMP).
+    Hãy đọc kỹ văn bản đính kèm và tóm tắt thành 2 phiên bản dưới dạng JSON với ĐÚNG 3 khóa sau:
+    {
+      "tieu_de": "Tên ngắn gọn của văn bản (Số ký hiệu nếu có + trích yếu chính)",
+      "tom_tat_ngan": "Bản tóm tắt NGẮN (khoảng 4-6 dòng gạch đầu dòng súc tích): nêu rõ cơ quan ban hành, mục đích chính, yêu cầu/hành động cần làm, thời hạn (nếu có). Phù hợp để gửi nhanh qua Zalo hoặc báo cáo nhanh Lãnh đạo.",
+      "tom_tat_dai": "Bản tóm tắt DÀI (chi tiết, mạch lạc, chia rõ các mục: 1. Thông tin chung; 2. Bối cảnh & Mục đích; 3. Các nội dung/nhiệm vụ trọng tâm; 4. Tổ chức thực hiện, trách nhiệm các đơn vị; 5. Thời hạn & Lưu ý quan trọng)."
+    }
+    Chỉ trả về duy nhất JSON hợp lệ, không thêm giải thích markdown.
+    """
+    contents.append(prompt)
+
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=contents,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.2
+        )
+    )
+    return json.loads(response.text)
+
+def build_summary_docx(title: str, short_text: str, long_text: str, mode: str = "both") -> bytes:
+    """Tạo file Word (.docx) hoàn toàn trong bộ nhớ (BytesIO) để tải về."""
+    doc = Document()
+    heading = doc.add_heading("BẢN TÓM TẮT VĂN BẢN", level=1)
+    heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    p_title = doc.add_paragraph()
+    r_title = p_title.add_run(f"Văn bản: {title}")
+    r_title.bold = True
+    r_title.font.size = Pt(12)
+
+    p_time = doc.add_paragraph(f"Ngày tóm tắt: {datetime.now().strftime('%d/%m/%Y %H:%M')}")
+    p_time.runs[0].italic = True
+
+    if mode in ("short", "both"):
+        doc.add_heading("1. Tóm tắt ngắn (Báo cáo nhanh)", level=2)
+        for line in short_text.splitlines():
+            if line.strip():
+                doc.add_paragraph(line.strip())
+
+    if mode in ("long", "both"):
+        lbl = "2. Tóm tắt chi tiết" if mode == "both" else "1. Tóm tắt chi tiết"
+        doc.add_heading(lbl, level=2)
+        for line in long_text.splitlines():
+            if line.strip():
+                doc.add_paragraph(line.strip())
+
+    buf = BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+def draft_document_with_gemini(
+    doc_type: str,
+    thoi_gian: str,
+    dia_diem: str,
+    noi_dung_chinh: str,
+    deadline: str,
+    extra_info: str = "",
+    template_bytes: bytes = None,
+    template_name: str = ""
+) -> str:
+    """AI soạn thảo văn bản hành chính theo mẫu (nếu có) hoặc theo chuẩn Nghị định 30/2020/NĐ-CP."""
+    api_key = st.secrets.get("gemini", {}).get("api_key", "")
+    if not api_key:
+        st.error("⚠️ Chưa cấu hình [gemini] api_key trong Secrets.")
+        return ""
+
+    contents = []
+    template_instruction = "Không có file mẫu đính kèm. Hãy soạn thảo đầy đủ thể thức văn bản hành chính Việt Nam theo Nghị định 30/2020/NĐ-CP (Quốc hiệu, Tiêu ngữ, Tên cơ quan: ĐẠI HỌC Y DƯỢC TP. HỒ CHÍ MINH / PHÒNG HÀNH CHÍNH TỔNG HỢP, Số ký hiệu dự thảo, Địa danh & ngày tháng, Tên loại văn bản, Nội dung, Nơi nhận, Chữ ký)."
+    if template_bytes and template_name:
+        if template_name.lower().endswith(".pdf"):
+            doc = fitz.open(stream=template_bytes, filetype="pdf")
+            for i in range(min(len(doc), 5)):
+                pix = doc[i].get_pixmap(dpi=150)
+                contents.append(types.Part.from_bytes(data=pix.tobytes("png"), mime_type="image/png"))
+            template_instruction = "Hãy bám sát bố cục, văn phong, các mục và thể thức của FILE MẪU PDF đính kèm ở trên, thay thế và điền đầy đủ thông tin mới được cung cấp."
+        elif template_name.lower().endswith(".docx"):
+            tpl_text = extract_text_from_uploaded_doc(template_bytes, template_name)
+            if tpl_text.strip():
+                contents.append(f"NỘI DUNG FILE MẪU THAM KHẢO ({template_name}):\n{tpl_text}")
+                template_instruction = "Hãy bám sát bố cục, văn phong, các mục và thể thức của FILE MẪU WORD ở trên, thay thế và điền đầy đủ thông tin mới được cung cấp."
+
+    prompt = f"""
+    Bạn là chuyên viên soạn thảo văn bản hành chính giàu kinh nghiệm tại Đại học Y Dược Thành phố Hồ Chí Minh (Phòng Hành chính Tổng hợp).
+    Hãy soạn thảo hoàn chỉnh một văn bản loại: **{doc_type}**.
+
+    THÔNG TIN ĐẦU VÀO:
+    - Thời gian: {thoi_gian or '(Chưa ghi cụ thể)'}
+    - Địa điểm: {dia_diem or '(Chưa ghi cụ thể)'}
+    - Nội dung chính: {noi_dung_chinh}
+    - Thời hạn (Deadline): {deadline or '(Chưa ghi cụ thể)'}
+    - Ghi chú / Kính gửi / Nơi nhận bổ sung: {extra_info or '(Tự động đề xuất phù hợp)'}
+
+    YÊU CẦU ĐỊNH DẠNG:
+    {template_instruction}
+
+    Chỉ trả về nội dung văn bản đã soạn thảo sạch sẽ, mạch lạc, sẵn sàng để copy hoặc xuất ra file Word (.docx). Không thêm lời chào hay giải thích bên ngoài.
+    """
+    contents.append(prompt)
+
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=contents,
+        config=types.GenerateContentConfig(temperature=0.3)
+    )
+    return response.text
+
+def revise_draft_with_gemini(current_draft: str, user_feedback: str, doc_type: str) -> str:
+    """AI chỉnh sửa bản thảo hiện tại dựa trên yêu cầu bổ sung của người dùng."""
+    api_key = st.secrets.get("gemini", {}).get("api_key", "")
+    if not api_key:
+        st.error("⚠️ Chưa cấu hình [gemini] api_key trong Secrets.")
+        return current_draft
+
+    prompt = f"""
+    Bạn là chuyên viên soạn thảo văn bản hành chính tại Đại học Y Dược Thành phố Hồ Chí Minh.
+    Dưới đây là bản thảo **{doc_type}** hiện tại:
+    ---
+    {current_draft}
+    ---
+    YÊU CẦU CHỈNH SỬA CỦA NGƯỜI DÙNG:
+    "{user_feedback}"
+
+    Hãy cập nhật lại bản thảo theo đúng yêu cầu chỉnh sửa trên, giữ nguyên toàn bộ các phần đã ổn định và thể thức hành chính chuẩn. Chỉ trả về toàn bộ văn bản sau khi chỉnh sửa, không thêm giải thích bên ngoài.
+    """
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=prompt,
+        config=types.GenerateContentConfig(temperature=0.25)
+    )
+    return response.text
+
+def build_draft_docx(draft_text: str) -> bytes:
+    """Xuất bản thảo văn bản AI ra file Word (.docx) trong bộ nhớ (BytesIO)."""
+    doc = Document()
+    style = doc.styles["Normal"]
+    style.font.name = "Times New Roman"
+    style.font.size = Pt(13)
+
+    for line in draft_text.splitlines():
+        clean_line = line.replace("**", "").strip()
+        if not clean_line:
+            doc.add_paragraph("")
+            continue
+        p = doc.add_paragraph(clean_line)
+        p.paragraph_format.space_after = Pt(4)
+        p.paragraph_format.line_spacing = 1.15
+
+    buf = BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
 
 # ==============================================================================
 # 4. GỬI EMAIL THÔNG BÁO (CHỈ DÙNG ĐỊA CHỈ PORTAL_URL)
@@ -506,7 +728,7 @@ staff_email_map = dict(zip(df_staff["Họ và tên"], df_staff[email_col])) if e
 
 cv_mode = st.sidebar.radio(
     "Chọn phân hệ Công văn",
-    ["📥 Công văn đến", "📤 Công văn đi (Soạn & Duyệt)"],
+    ["📥 Công văn đến", "📤 Công văn đi (Soạn & Duyệt)", "✍️ Soạn thảo văn bản (AI)", "📄 Tóm tắt văn bản (AI)"],
     label_visibility="collapsed",
     key="cv_main_mode_radio"
 )
@@ -516,13 +738,8 @@ st.sidebar.markdown("---")
 # PHÂN HỆ A: CÔNG VĂN ĐẾN
 # ##############################################################################
 if cv_mode == "📥 Công văn đến":
-    df_cv = read_congvan_excel()
-    if not df_cv.empty:
-        df_cv["_id_num"] = pd.to_numeric(df_cv["ID"], errors="coerce").fillna(0)
-        df_cv["_dt_upd"] = pd.to_datetime(df_cv["Thời gian cập nhật"], format="%d/%m/%Y %H:%M", errors="coerce")
-        df_cv = df_cv.sort_values(by=["_id_num", "_dt_upd"], ascending=[False, False]).drop(columns=["_id_num", "_dt_upd"]).reset_index(drop=True)
+    df_cv = sort_cv_newest_first(read_congvan_excel())
 
-    # Lọc các công văn có HC hoặc HCTH ở Đầu mối BGH phê duyệt HOẶC Đơn vị phối hợp / Nhận biết
     def get_pending_assign_df(df_in: pd.DataFrame) -> pd.DataFrame:
         if df_in.empty:
             return pd.DataFrame()
@@ -549,7 +766,7 @@ if cv_mode == "📥 Công văn đến":
 
     menu_cv = st.sidebar.radio(
         "Chức năng Công văn đến",
-        ["📥 Tiếp nhận & AI đọc CV", lbl_lanh_dao, lbl_chuyen_vien, "📊 Tra cứu & Thống kê", "📄 Tóm tắt văn bản"],
+        ["📥 Tiếp nhận & AI đọc CV", lbl_lanh_dao, lbl_chuyen_vien, "📊 Tra cứu & Thống kê"],
         label_visibility="collapsed",
         key="menu_cv_den"
     )
@@ -696,9 +913,8 @@ if cv_mode == "📥 Công văn đến":
             f"✅ Duyệt báo cáo & sản phẩm CV nộp ({num_wait_approve})"
         ])
 
-        # --- SUB-TAB 2.1: PHÂN CÔNG CÔNG VĂN MỚI ---
         with sub_ld_1:
-            st.markdown('<div class="table-title">👔 Phân công Chuyên viên phụ trách công văn đến</div>', unsafe_allow_html=True)
+            st.markdown('<div class="table-title">👔 Phân công Chuyên viên phụ trách công văn đến (Mới nhất trên cùng)</div>', unsafe_allow_html=True)
             pending_assign_df = pending_assign_df_global
 
             if pending_assign_df.empty:
@@ -802,9 +1018,8 @@ Trân trọng.
                                         }
                                         st.rerun()
 
-        # --- SUB-TAB 2.2: LÃNH ĐẠO ĐỌC & PHÊ DUYỆT SẢN PHẨM DO CHUYÊN VIÊN NỘP ---
         with sub_ld_2:
-            st.markdown('<div class="table-title">📑 Danh sách Báo cáo / Kế hoạch / Dự thảo Chuyên viên đã nộp chờ duyệt</div>', unsafe_allow_html=True)
+            st.markdown('<div class="table-title">📑 Danh sách Báo cáo / Kế hoạch / Dự thảo Chuyên viên đã nộp chờ duyệt (Mới nhất trên cùng)</div>', unsafe_allow_html=True)
             wait_approve_df = df_cv[df_cv["Trạng thái xử lý"] == "Chờ Lãnh đạo duyệt"].copy() if not df_cv.empty else pd.DataFrame()
 
             if wait_approve_df.empty:
@@ -908,7 +1123,7 @@ Trân trọng.
         if not check_vanban_auth(require_leader=False):
             st.stop()
 
-        st.markdown('<div class="table-title">⚡ Xác nhận tiếp nhận & Nộp sản phẩm xử lý Công văn đến</div>', unsafe_allow_html=True)
+        st.markdown('<div class="table-title">⚡ Xác nhận tiếp nhận & Nộp sản phẩm xử lý Công văn đến (Mới nhất trên cùng)</div>', unsafe_allow_html=True)
 
         if "cv_prog_msg" in st.session_state:
             st.success(st.session_state.pop("cv_prog_msg"))
@@ -1086,7 +1301,7 @@ Trân trọng.
         if not check_vanban_auth(require_leader=False):
             st.stop()
 
-        st.markdown('<div class="table-title">📊 Bảng tổng hợp theo dõi Công văn đến P.HCTH</div>', unsafe_allow_html=True)
+        st.markdown('<div class="table-title">📊 Bảng tổng hợp theo dõi Công văn đến P.HCTH (Mới nhất trên cùng)</div>', unsafe_allow_html=True)
 
         if df_cv.empty:
             st.info("Chưa có dữ liệu công văn.")
@@ -1126,8 +1341,8 @@ Trân trọng.
 # ##############################################################################
 # PHÂN HỆ B: CÔNG VĂN ĐI (LÃNH ĐẠO GIAO VIỆC -> CHUYÊN VIÊN SOẠN -> DUYỆT TRẢ VỀ)
 # ##############################################################################
-else:
-    df_cv_di = read_cv_di_excel()
+elif cv_mode == "📤 Công văn đi (Soạn & Duyệt)":
+    df_cv_di = sort_cv_di_newest_first(read_cv_di_excel())
 
     num_di_wait_approve = len(df_cv_di[df_cv_di["Trạng thái xử lý"] == "Chờ Lãnh đạo xét duyệt"]) if not df_cv_di.empty else 0
     num_di_in_progress = len(df_cv_di[
@@ -1172,7 +1387,6 @@ else:
             f"✅ Xét duyệt dự thảo & Trả chỉ đạo ({num_di_wait_approve})"
         ])
 
-        # --- SUB-TAB 1.1: LÃNH ĐẠO GIAO VIỆC SOẠN THẢO ---
         with sub_di_1:
             st.markdown('<div class="table-title">📝 Khởi tạo yêu cầu soạn thảo Công văn / Kế hoạch / Báo cáo / Thông báo đi</div>', unsafe_allow_html=True)
             with st.container(border=True):
@@ -1289,9 +1503,8 @@ Trân trọng.
                                 }
                                 st.rerun()
 
-        # --- SUB-TAB 1.2: LÃNH ĐẠO XÉT DUYỆT DỰ THẢO & TRẢ VỀ CHỈ ĐẠO ---
         with sub_di_2:
-            st.markdown('<div class="table-title">✅ Xét duyệt dự thảo của Chuyên viên & Chỉ đạo bước tiếp theo</div>', unsafe_allow_html=True)
+            st.markdown('<div class="table-title">✅ Xét duyệt dự thảo của Chuyên viên & Chỉ đạo bước tiếp theo (Mới nhất trên cùng)</div>', unsafe_allow_html=True)
             wait_approve_df = df_cv_di[df_cv_di["Trạng thái xử lý"] == "Chờ Lãnh đạo xét duyệt"].copy() if not df_cv_di.empty else pd.DataFrame()
 
             if wait_approve_df.empty:
@@ -1406,7 +1619,7 @@ Trân trọng.
         if "cv_di_staff_msg" in st.session_state:
             st.success(st.session_state.pop("cv_di_staff_msg"))
 
-        st.markdown('<div class="table-title">✍️ Nhiệm vụ soạn thảo & Trình duyệt Công văn đi</div>', unsafe_allow_html=True)
+        st.markdown('<div class="table-title">✍️ Nhiệm vụ soạn thảo & Trình duyệt Công văn đi (Mới nhất trên cùng)</div>', unsafe_allow_html=True)
         filter_staff = st.selectbox("Lọc theo Chuyên viên:", ["Tất cả chuyên viên"] + uploader_names, key="flt_di_staff")
 
         active_di_df = df_cv_di[df_cv_di["Trạng thái xử lý"] != "Đã hoàn thành / Ban hành"].copy() if not df_cv_di.empty else pd.DataFrame()
@@ -1551,7 +1764,7 @@ Trân trọng.
         if not check_vanban_auth(require_leader=False):
             st.stop()
 
-        st.markdown('<div class="table-title">📋 Sổ theo dõi & Tra cứu tiến độ Công văn đi</div>', unsafe_allow_html=True)
+        st.markdown('<div class="table-title">📋 Sổ theo dõi & Tra cứu tiến độ Công văn đi (Mới nhất trên cùng)</div>', unsafe_allow_html=True)
         if df_cv_di.empty:
             st.info("Chưa có dữ liệu Công văn đi nào trên hệ thống.")
         else:
@@ -1597,150 +1810,185 @@ Trân trọng.
                 file_name=f"Theo_doi_cong_van_di_PHCTH_{datetime.now().strftime('%Y%m%d')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
-# --------------------------------------------------------------------------
-    # TAB 5: TÓM TẮT VĂN BẢN (CHỈ DÙNG BỘ NHỚ TẠM - KHÔNG LƯU ONEDRIVE)
-    # --------------------------------------------------------------------------
-    elif menu_cv == "📄 Tóm tắt văn bản":
-        st.markdown('<div class="table-title">📄 Tóm tắt văn bản nhanh bằng AI (PDF / Word)</div>', unsafe_allow_html=True)
-        st.caption("ℹ️ File tải lên chỉ xử lý tạm thời trong bộ nhớ để AI tóm tắt — không lưu lên OneDrive hay ghi vào sổ công văn.")
 
-        def _summarize_doc_with_gemini(file_bytes: bytes, filename: str) -> dict:
-            api_key = st.secrets.get("gemini", {}).get("api_key", "")
-            if not api_key:
-                st.error("⚠️ Chưa cấu hình [gemini] api_key trong Secrets.")
-                return {}
+# ##############################################################################
+# PHÂN HỆ C: SOẠN THẢO VĂN BẢN BẰNG AI (2 CỘT, BỘ NHỚ TẠM, SỬA TIẾP)
+# ##############################################################################
+elif cv_mode == "✍️ Soạn thảo văn bản (AI)":
+    if not check_vanban_auth(require_leader=False):
+        st.stop()
 
-            contents = []
-            if filename.lower().endswith(".pdf"):
-                doc = fitz.open(stream=file_bytes, filetype="pdf")
-                for i in range(min(len(doc), 10)):
-                    pix = doc[i].get_pixmap(dpi=150)
-                    contents.append(types.Part.from_bytes(data=pix.tobytes("png"), mime_type="image/png"))
-            elif filename.lower().endswith(".docx"):
-                wdoc = Document(BytesIO(file_bytes))
-                doc_text = "\n".join([p.text for p in wdoc.paragraphs if p.text.strip()])
-                if not doc_text.strip():
-                    st.warning("Không đọc được nội dung chữ trong file Word này.")
-                    return {}
-                contents.append(f"Nội dung văn bản:\n{doc_text}")
-            else:
-                st.warning("Hiện chỉ hỗ trợ file .pdf hoặc .docx.")
-                return {}
+    st.markdown('<div class="table-title">✍️ Soạn thảo văn bản hành chính bằng AI (Không lưu lên OneDrive)</div>', unsafe_allow_html=True)
+    st.caption("ℹ️ File mẫu tải lên và bản thảo chỉ lưu trong bộ nhớ tạm (RAM). Khi hài lòng, bấm tải về file Word (.docx).")
 
-            prompt = """
-            Bạn là trợ lý hành chính chuyên nghiệp tại Trường Đại học Y Dược TPHCM (UMP).
-            Hãy đọc kỹ văn bản đính kèm và tóm tắt thành 2 phiên bản dưới dạng JSON với ĐÚNG 3 khóa sau:
-            {
-              "tieu_de": "Tên ngắn gọn của văn bản (Số ký hiệu nếu có + trích yếu chính)",
-              "tom_tat_ngan": "Bản tóm tắt NGẮN (khoảng 4-6 dòng gạch đầu dòng súc tích): nêu rõ cơ quan ban hành, mục đích chính, yêu cầu/hành động cần làm, thời hạn (nếu có). Phù hợp để gửi nhanh qua Zalo hoặc báo cáo nhanh Lãnh đạo.",
-              "tom_tat_dai": "Bản tóm tắt DÀI (chi tiết, mạch lạc, chia rõ các mục: 1. Thông tin chung; 2. Bối cảnh & Mục đích; 3. Các nội dung/nhiệm vụ trọng tâm; 4. Tổ chức thực hiện, trách nhiệm các đơn vị; 5. Thời hạn & Lưu ý quan trọng)."
-            }
-            Chỉ trả về duy nhất JSON hợp lệ, không thêm giải thích markdown.
-            """
-            contents.append(prompt)
+    col_left, col_right = st.columns([1.05, 1.35])
 
-            client = genai.Client(api_key=api_key)
-            response = client.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.2
-                )
+    with col_left:
+        with st.container(border=True):
+            st.markdown("##### 1. Thông tin soạn thảo")
+            dr_type = st.selectbox(
+                "Loại văn bản (*):",
+                ["Công văn", "Kế hoạch", "Thông báo", "Thư mời", "Báo cáo", "Biên bản", "Quyết định"],
+                key="ai_dr_type"
             )
-            return json.loads(response.text)
+            dr_time = st.text_input("Thời gian (ngày giờ tổ chức / hiệu lực):", placeholder="VD: 08h30 ngày 28/12/2026", key="ai_dr_time")
+            dr_loc = st.text_input("Địa điểm:", placeholder="VD: Phòng Hội thảo - Tòa nhà K", key="ai_dr_loc")
+            dr_deadline = st.text_input("Thời hạn (deadline):", placeholder="VD: Trước 16h00 ngày 25/12/2026", key="ai_dr_deadline")
+            dr_content = st.text_area(
+                "Nội dung chính (*):",
+                height=140,
+                placeholder="Ghi rõ mục đích, thành phần, các đầu việc hoặc nội dung cần truyền đạt...",
+                key="ai_dr_content"
+            )
+            dr_extra = st.text_input("Kính gửi / Nơi nhận / Ghi chú bổ sung:", placeholder="VD: Kính gửi Trưởng các đơn vị thuộc và trực thuộc...", key="ai_dr_extra")
 
-        def _build_summary_docx(title: str, short_text: str, long_text: str, mode: str = "both") -> bytes:
-            doc = Document()
-            heading = doc.add_heading("BẢN TÓM TẮT VĂN BẢN", level=1)
-            heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            dr_tpl = st.file_uploader(
+                "Tải file mẫu lên bộ nhớ tạm (.docx / .pdf - tùy chọn):",
+                type=["docx", "pdf"],
+                key="ai_dr_tpl"
+            )
 
-            p_title = doc.add_paragraph()
-            r_title = p_title.add_run(f"Văn bản: {title}")
-            r_title.bold = True
-            r_title.font.size = Pt(12)
+            if st.button("🤖 AI Soạn thảo ngay", type="primary", use_container_width=True, key="btn_ai_draft"):
+                if not dr_content.strip():
+                    st.warning("⚠️ Vui lòng nhập ít nhất mục Nội dung chính để AI soạn thảo.")
+                else:
+                    with st.spinner(f"🤖 AI đang soạn thảo {dr_type}..."):
+                        tpl_bytes = dr_tpl.getvalue() if dr_tpl is not None else None
+                        tpl_name = dr_tpl.name if dr_tpl is not None else ""
+                        draft_out = draft_document_with_gemini(
+                            doc_type=dr_type,
+                            thoi_gian=dr_time.strip(),
+                            dia_diem=dr_loc.strip(),
+                            noi_dung_chinh=dr_content.strip(),
+                            deadline=dr_deadline.strip(),
+                            extra_info=dr_extra.strip(),
+                            template_bytes=tpl_bytes,
+                            template_name=tpl_name
+                        )
+                        if draft_out:
+                            st.session_state["ai_draft_text"] = draft_out
+                            st.session_state["ai_draft_type"] = dr_type
+                            st.rerun()
 
-            p_time = doc.add_paragraph(f"Ngày tóm tắt: {datetime.now().strftime('%d/%m/%Y %H:%M')}")
-            p_time.runs[0].italic = True
+    with col_right:
+        with st.container(border=True):
+            st.markdown("##### 2. Bản thảo kết quả & Chỉnh sửa tiếp")
+            if "ai_draft_text" in st.session_state and st.session_state["ai_draft_text"]:
+                cur_draft = st.session_state["ai_draft_text"]
+                cur_dtype = st.session_state.get("ai_draft_type", dr_type)
 
-            if mode in ("short", "both"):
-                doc.add_heading("1. Tóm tắt ngắn (Báo cáo nhanh)", level=2)
-                for line in short_text.splitlines():
-                    if line.strip():
-                        doc.add_paragraph(line.strip())
-
-            if mode in ("long", "both"):
-                lbl = "2. Tóm tắt chi tiết" if mode == "both" else "1. Tóm tắt chi tiết"
-                doc.add_heading(lbl, level=2)
-                for line in long_text.splitlines():
-                    if line.strip():
-                        doc.add_paragraph(line.strip())
-
-            buf = BytesIO()
-            doc.save(buf)
-            return buf.getvalue()
-
-        up_sum_file = st.file_uploader(
-            "Chọn file văn bản cần tóm tắt (.pdf hoặc .docx):",
-            type=["pdf", "docx"],
-            key="tmp_sum_uploader"
-        )
-
-        if up_sum_file is not None:
-            f_key = f"{up_sum_file.name}_{up_sum_file.size}"
-            if st.button("🤖 Bắt đầu tóm tắt (2 phiên bản: Ngắn & Dài)", type="primary", key="btn_run_sum"):
-                with st.spinner("🤖 AI đang đọc văn bản và tạo 2 bản tóm tắt..."):
-                    try:
-                        res_sum = _summarize_doc_with_gemini(up_sum_file.getvalue(), up_sum_file.name)
-                        if res_sum:
-                            st.session_state["tmp_sum_result"] = res_sum
-                            st.session_state["tmp_sum_fkey"] = f_key
-                    except Exception as e:
-                        st.error(f"Lỗi AI tóm tắt văn bản: {e}")
-
-        if "tmp_sum_result" in st.session_state and st.session_state["tmp_sum_result"]:
-            res = st.session_state["tmp_sum_result"]
-            doc_title = clean_text(res.get("tieu_de", "Văn bản"))
-            sum_short = clean_text(res.get("tom_tat_ngan", ""))
-            sum_long = clean_text(res.get("tom_tat_dai", ""))
-
-            st.success(f"✅ Đã tóm tắt xong: **{doc_title}**")
-
-            t_short, t_long = st.tabs(["⚡ Phiên bản Ngắn", "📘 Phiên bản Dài (Chi tiết)"])
-            with t_short:
-                st.markdown(sum_short)
-                st.download_button(
-                    "⬇️ Tải bản tóm tắt Ngắn (.docx)",
-                    data=_build_summary_docx(doc_title, sum_short, sum_long, mode="short"),
-                    file_name=f"Tom_tat_ngan_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    key="dl_sum_short"
+                edited_preview = st.text_area(
+                    "Nội dung bản thảo (có thể sửa trực tiếp tại đây nếu muốn):",
+                    value=cur_draft,
+                    height=420,
+                    key="ai_draft_editor"
                 )
-            with t_long:
-                st.markdown(sum_long)
-                st.download_button(
-                    "⬇️ Tải bản tóm tắt Dài (.docx)",
-                    data=_build_summary_docx(doc_title, sum_short, sum_long, mode="long"),
-                    file_name=f"Tom_tat_dai_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    key="dl_sum_long"
-                )
+                st.session_state["ai_draft_text"] = edited_preview
 
-            st.markdown("---")
-            c_dl1, c_dl2 = st.columns([1.6, 1])
-            with c_dl1:
                 st.download_button(
-                    "📦 Tải cả 2 bản tóm tắt trong 1 file Word (.docx)",
-                    data=_build_summary_docx(doc_title, sum_short, sum_long, mode="both"),
-                    file_name=f"Tom_tat_van_ban_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                    "⬇️ Tải về file Word (.docx)",
+                    data=build_draft_docx(edited_preview),
+                    file_name=f"Ban_thao_{re.sub(r'[^a-zA-Z0-9]', '_', cur_dtype)}_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     type="primary",
-                    key="dl_sum_both"
+                    key="btn_dl_ai_draft"
                 )
-            with c_dl2:
-                if st.button("🗑️ Xóa kết quả tạm", key="btn_clear_tmp_sum"):
-                    st.session_state.pop("tmp_sum_result", None)
-                    st.session_state.pop("tmp_sum_fkey", None)
-                    st.rerun()
+
+                st.markdown("---")
+                fb_txt = st.text_area(
+                    "Chưa ưng ý? Nhập yêu cầu để AI chỉnh sửa tiếp:",
+                    placeholder="VD: Bổ sung thêm mục kinh phí dự kiến; hoặc Viết ngắn gọn và trang trọng hơn...",
+                    height=75,
+                    key="ai_draft_feedback"
+                )
+                cb1, cb2 = st.columns([1.4, 1])
+                with cb1:
+                    if st.button("🔄 Cập nhật bản thảo theo yêu cầu", key="btn_revise_draft"):
+                        if not fb_txt.strip():
+                            st.warning("Vui lòng nhập yêu cầu chỉnh sửa.")
+                        else:
+                            with st.spinner("🤖 AI đang chỉnh sửa bản thảo..."):
+                                new_draft = revise_draft_with_gemini(edited_preview, fb_txt.strip(), cur_dtype)
+                                if new_draft:
+                                    st.session_state["ai_draft_text"] = new_draft
+                                    st.rerun()
+                with cb2:
+                    if st.button("🗑️ Xóa bản thảo tạm", key="btn_clear_draft"):
+                        st.session_state.pop("ai_draft_text", None)
+                        st.session_state.pop("ai_draft_type", None)
+                        st.rerun()
+            else:
+                st.info("👈 Điền thông tin bên trái (kèm file mẫu nếu có) và bấm **AI Soạn thảo ngay** để xem bản thảo hiển thị tại đây.")
+
+# ##############################################################################
+# PHÂN HỆ D: TÓM TẮT VĂN BẢN (CHỈ DÙNG BỘ NHỚ TẠM - KHÔNG LƯU ONEDRIVE)
+# ##############################################################################
+else:
+    if not check_vanban_auth(require_leader=False):
+        st.stop()
+
+    st.markdown('<div class="table-title">📄 Tóm tắt văn bản nhanh bằng AI (PDF / Word)</div>', unsafe_allow_html=True)
+    st.caption("ℹ️ File tải lên chỉ xử lý tạm thời trong bộ nhớ để AI tóm tắt — không lưu lên OneDrive hay ghi vào sổ công văn.")
+
+    up_sum_file = st.file_uploader(
+        "Chọn file văn bản cần tóm tắt (.pdf hoặc .docx):",
+        type=["pdf", "docx"],
+        key="tmp_sum_uploader"
+    )
+
+    if up_sum_file is not None:
+        if st.button("🤖 Bắt đầu tóm tắt (2 phiên bản: Ngắn & Dài)", type="primary", key="btn_run_sum"):
+            with st.spinner("🤖 AI đang đọc văn bản và tạo 2 bản tóm tắt..."):
+                try:
+                    res_sum = summarize_document_with_gemini(up_sum_file.getvalue(), up_sum_file.name)
+                    if res_sum:
+                        st.session_state["tmp_sum_result"] = res_sum
+                except Exception as e:
+                    st.error(f"Lỗi AI tóm tắt văn bản: {e}")
+
+    if "tmp_sum_result" in st.session_state and st.session_state["tmp_sum_result"]:
+        res = st.session_state["tmp_sum_result"]
+        doc_title = clean_text(res.get("tieu_de", "Văn bản"))
+        sum_short = clean_text(res.get("tom_tat_ngan", ""))
+        sum_long = clean_text(res.get("tom_tat_dai", ""))
+
+        st.success(f"✅ Đã tóm tắt xong: **{doc_title}**")
+
+        t_short, t_long = st.tabs(["⚡ Phiên bản Ngắn", "📘 Phiên bản Dài (Chi tiết)"])
+        with t_short:
+            st.markdown(sum_short)
+            st.download_button(
+                "⬇️ Tải bản tóm tắt Ngắn (.docx)",
+                data=build_summary_docx(doc_title, sum_short, sum_long, mode="short"),
+                file_name=f"Tom_tat_ngan_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                key="dl_sum_short"
+            )
+        with t_long:
+            st.markdown(sum_long)
+            st.download_button(
+                "⬇️ Tải bản tóm tắt Dài (.docx)",
+                data=build_summary_docx(doc_title, sum_short, sum_long, mode="long"),
+                file_name=f"Tom_tat_dai_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                key="dl_sum_long"
+            )
+
+        st.markdown("---")
+        c_dl1, c_dl2 = st.columns([1.6, 1])
+        with c_dl1:
+            st.download_button(
+                "📦 Tải cả 2 bản tóm tắt trong 1 file Word (.docx)",
+                data=build_summary_docx(doc_title, sum_short, sum_long, mode="both"),
+                file_name=f"Tom_tat_van_ban_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                type="primary",
+                key="dl_sum_both"
+            )
+        with c_dl2:
+            if st.button("🗑️ Xóa kết quả tạm", key="btn_clear_tmp_sum"):
+                st.session_state.pop("tmp_sum_result", None)
+                st.rerun()
+
 st.markdown("---")
 st.markdown("Copyright © 2026 Bản quyền thuộc về - Phòng Hành chính Tổng hợp, Đại học Y Dược TPHCM")
