@@ -1812,139 +1812,386 @@ Trân trọng.
             )
 
 # ##############################################################################
-# PHÂN HỆ C: SOẠN THẢO VĂN BẢN BẰNG AI (2 CỘT, BỘ NHỚ TẠM, SỬA TIẾP)
+# PHÂN HỆ C: SOẠN THẢO VĂN BẢN BẰNG AI (KIỂU NOTEBOOKLM - TỰ CHỐNG LỖI 503)
 # ##############################################################################
 elif cv_mode == "✍️ Soạn thảo văn bản (AI)":
     if not check_vanban_auth(require_leader=False):
         st.stop()
 
-    st.markdown('<div class="table-title">✍️ Soạn thảo văn bản hành chính bằng AI (Không lưu lên OneDrive)</div>', unsafe_allow_html=True)
-    st.caption("ℹ️ File mẫu tải lên và bản thảo chỉ lưu trong bộ nhớ tạm (RAM). Khi hài lòng, bấm tải về file Word (.docx).")
+    import time
 
-    col_left, col_right = st.columns([1.05, 1.35])
+    GEMINI_MODEL_CHAIN = [
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+    ]
 
-    with col_left:
+    def _call_gemini_fallback(api_key: str, contents, config=None):
+        client = genai.Client(api_key=api_key)
+        last_err = None
+        for model_name in GEMINI_MODEL_CHAIN:
+            for attempt in range(2):
+                try:
+                    if config is not None:
+                        return client.models.generate_content(
+                            model=model_name, contents=contents, config=config
+                        )
+                    return client.models.generate_content(
+                        model=model_name, contents=contents
+                    )
+                except Exception as e:
+                    last_err = e
+                    err_str = str(e)
+                    if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    raise e
+        raise last_err
+
+    def _extract_parts(file_bytes: bytes, filename: str, max_pages: int = 5) -> list:
+        parts = []
+        lower = filename.lower()
+        if lower.endswith(".pdf"):
+            doc = fitz.open(stream=file_bytes, filetype="pdf")
+            text_chunks = []
+            for i in range(min(len(doc), max_pages)):
+                page_txt = doc[i].get_text("text").strip()
+                if len(page_txt) >= 80:
+                    text_chunks.append(f"--- Trang {i+1} ---\n{page_txt}")
+                else:
+                    pix = doc[i].get_pixmap(dpi=120)
+                    parts.append(types.Part.from_bytes(data=pix.tobytes("png"), mime_type="image/png"))
+            if text_chunks:
+                parts.insert(0, f"Nội dung trích xuất từ {filename}:\n" + "\n".join(text_chunks))
+        elif lower.endswith(".docx"):
+            doc_text = extract_text_from_uploaded_doc(file_bytes, filename)
+            if doc_text.strip():
+                parts.append(f"Nội dung file {filename}:\n{doc_text}")
+        elif lower.endswith(".txt"):
+            txt = file_bytes.decode("utf-8", errors="ignore").strip()
+            if txt:
+                parts.append(f"Nội dung file {filename}:\n{txt}")
+        return parts
+
+    st.markdown("""
+    <style>
+    .paper-preview {
+        background: #ffffff;
+        border: 1px solid #d1d5db;
+        border-radius: 10px;
+        padding: 28px 34px;
+        box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+        font-family: "Times New Roman", Georgia, serif;
+        font-size: 15px;
+        line-height: 1.65;
+        color: #111827;
+        max-height: 560px;
+        overflow-y: auto;
+    }
+    .paper-preview h1, .paper-preview h2, .paper-preview h3 {
+        font-family: "Times New Roman", Georgia, serif;
+        color: #0f172a;
+    }
+    </style>
+    """, unsafe_allow_html=True)
+
+    st.markdown('<div class="table-title">✍️ Studio Soạn thảo văn bản (AI) — Phong cách NotebookLM</div>', unsafe_allow_html=True)
+    st.caption("Nguồn tham khảo chỉ lưu trong bộ nhớ tạm (RAM). AI chỉ học bố cục & giọng văn từ mẫu, không chép nguyên văn nội dung cũ.")
+
+    col_src, col_studio = st.columns([0.95, 1.55])
+
+    # ===== CỘT TRÁI: NGUỒN THAM KHẢO & THÔNG TIN SOẠN MỚI =====
+    with col_src:
         with st.container(border=True):
-            st.markdown("##### 1. Thông tin soạn thảo")
+            st.markdown("##### 📚 Nguồn tham khảo / Văn bản mẫu")
+            dr_tpls = st.file_uploader(
+                "Tải 1 hoặc nhiều file (.docx, .pdf, .txt):",
+                type=["docx", "pdf", "txt"],
+                accept_multiple_files=True,
+                key="ai_dr_tpls_multi"
+            )
+            if dr_tpls:
+                st.caption(f"Đã nạp **{len(dr_tpls)}** nguồn tạm:")
+                for f in dr_tpls:
+                    st.markdown(f"- `📄 {f.name}`")
+
+            st.markdown("---")
+            st.markdown("##### 📝 Yêu cầu soạn thảo mới")
             dr_type = st.selectbox(
                 "Loại văn bản (*):",
                 ["Công văn", "Kế hoạch", "Thông báo", "Thư mời", "Báo cáo", "Biên bản", "Quyết định"],
                 key="ai_dr_type"
             )
-            dr_time = st.text_input("Thời gian (ngày giờ tổ chức / hiệu lực):", placeholder="VD: 08h30 ngày 28/12/2026", key="ai_dr_time")
+            dr_time = st.text_input("Thời gian:", placeholder="VD: 08h30 ngày 28/12/2026", key="ai_dr_time")
             dr_loc = st.text_input("Địa điểm:", placeholder="VD: Phòng Hội thảo - Tòa nhà K", key="ai_dr_loc")
             dr_deadline = st.text_input("Thời hạn (deadline):", placeholder="VD: Trước 16h00 ngày 25/12/2026", key="ai_dr_deadline")
             dr_content = st.text_area(
                 "Nội dung chính (*):",
-                height=140,
-                placeholder="Ghi rõ mục đích, thành phần, các đầu việc hoặc nội dung cần truyền đạt...",
+                height=120,
+                placeholder="Ghi rõ mục đích, thành phần, các đầu việc cần có trong văn bản mới...",
                 key="ai_dr_content"
             )
-            dr_extra = st.text_input("Kính gửi / Nơi nhận / Ghi chú bổ sung:", placeholder="VD: Kính gửi Trưởng các đơn vị thuộc và trực thuộc...", key="ai_dr_extra")
+            dr_extra = st.text_input("Kính gửi / Nơi nhận / Ghi chú:", placeholder="VD: Trưởng các đơn vị thuộc và trực thuộc", key="ai_dr_extra")
 
-            dr_tpl = st.file_uploader(
-                "Tải file mẫu lên bộ nhớ tạm (.docx / .pdf - tùy chọn):",
-                type=["docx", "pdf"],
-                key="ai_dr_tpl"
-            )
-
-            if st.button("🤖 AI Soạn thảo ngay", type="primary", use_container_width=True, key="btn_ai_draft"):
+            if st.button("✨ Tạo bản thảo mới", type="primary", use_container_width=True, key="btn_ai_draft"):
                 if not dr_content.strip():
-                    st.warning("⚠️ Vui lòng nhập ít nhất mục Nội dung chính để AI soạn thảo.")
+                    st.warning("⚠️ Vui lòng nhập mục Nội dung chính để AI soạn thảo.")
                 else:
-                    with st.spinner(f"🤖 AI đang soạn thảo {dr_type}..."):
-                        tpl_bytes = dr_tpl.getvalue() if dr_tpl is not None else None
-                        tpl_name = dr_tpl.name if dr_tpl is not None else ""
-                        draft_out = draft_document_with_gemini(
-                            doc_type=dr_type,
-                            thoi_gian=dr_time.strip(),
-                            dia_diem=dr_loc.strip(),
-                            noi_dung_chinh=dr_content.strip(),
-                            deadline=dr_deadline.strip(),
-                            extra_info=dr_extra.strip(),
-                            template_bytes=tpl_bytes,
-                            template_name=tpl_name
-                        )
-                        if draft_out:
-                            st.session_state["ai_draft_text"] = draft_out
-                            st.session_state["ai_draft_type"] = dr_type
-                            st.rerun()
+                    api_key = st.secrets.get("gemini", {}).get("api_key", "")
+                    if not api_key:
+                        st.error("⚠️ Chưa cấu hình [gemini] api_key trong Secrets.")
+                    else:
+                        with st.spinner(f"🤖 AI đang đọc nguồn & soạn {dr_type} mới..."):
+                            try:
+                                contents = []
+                                has_sources = False
+                                if dr_tpls:
+                                    for f in dr_tpls:
+                                        p = _extract_parts(f.getvalue(), f.name, max_pages=5)
+                                        if p:
+                                            has_sources = True
+                                            contents.extend(p)
 
-    with col_right:
+                                if has_sources:
+                                    template_rule = (
+                                        "Các tài liệu trên chỉ dùng làm NGUỒN THAM KHẢO VỀ BỐ CỤC, CẤU TRÚC MỤC VÀ VĂN PHONG HÀNH CHÍNH. "
+                                        "TUYỆT ĐỐI KHÔNG sao chép nguyên văn tên sự kiện cũ, ngày tháng cũ, địa điểm cũ hoặc số liệu cũ từ tài liệu mẫu. "
+                                        "Hãy viết lại hoàn toàn nội dung mới theo đúng thông tin đầu vào bên dưới."
+                                    )
+                                else:
+                                    template_rule = (
+                                        "Soạn thảo đầy đủ thể thức văn bản hành chính Việt Nam theo Nghị định 30/2020/NĐ-CP "
+                                        "(Quốc hiệu, Tiêu ngữ, Tên cơ quan: ĐẠI HỌC Y DƯỢC TP. HỒ CHÍ MINH / PHÒNG HÀNH CHÍNH TỔNG HỢP, "
+                                        "Số ký hiệu dự thảo, Địa danh & ngày tháng, Tên loại văn bản, Nội dung, Nơi nhận, Chữ ký)."
+                                    )
+
+                                prompt = f"""
+                                Bạn là chuyên viên soạn thảo văn bản hành chính tại Đại học Y Dược TP.HCM (Phòng Hành chính Tổng hợp).
+                                Hãy soạn thảo mới hoàn chỉnh một văn bản loại: **{dr_type}**.
+
+                                THÔNG TIN MỚI BẮT BUỘC SỬ DỤNG:
+                                - Thời gian: {dr_time.strip() or '(Chưa ghi cụ thể)'}
+                                - Địa điểm: {dr_loc.strip() or '(Chưa ghi cụ thể)'}
+                                - Nội dung chính: {dr_content.strip()}
+                                - Thời hạn (Deadline): {dr_deadline.strip() or '(Chưa ghi cụ thể)'}
+                                - Kính gửi / Nơi nhận / Ghi chú bổ sung: {dr_extra.strip() or '(Tự đề xuất phù hợp)'}
+
+                                QUY TẮC QUAN TRỌNG:
+                                {template_rule}
+                                - Trình bày bằng Markdown sạch đẹp (in đậm tiêu đề/mục, gạch đầu dòng rõ ràng) để hiển thị như một trang văn bản chuyên nghiệp.
+                                - Không thêm lời chào hay giải thích bên ngoài.
+                                """
+                                contents.append(prompt)
+
+                                resp = _call_gemini_fallback(
+                                    api_key=api_key,
+                                    contents=contents,
+                                    config=types.GenerateContentConfig(temperature=0.45)
+                                )
+                                st.session_state["ai_draft_text"] = resp.text
+                                st.session_state["ai_draft_type"] = dr_type
+                                st.session_state["ai_draft_history"] = [
+                                    {"role": "assistant", "content": f"Đã soạn xong bản thảo **{dr_type}** mới theo thông tin bạn nhập."}
+                                ]
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Lỗi AI soạn thảo văn bản: {e}")
+
+    # ===== CỘT PHẢI: KHUNG XEM TRƯỚC DẠNG TRANG GIẤY + CHAT SỬA TIẾP =====
+    with col_studio:
         with st.container(border=True):
-            st.markdown("##### 2. Bản thảo kết quả & Chỉnh sửa tiếp")
+            h_c1, h_c2, h_c3 = st.columns([1.6, 1.1, 0.9])
+            with h_c1:
+                st.markdown("##### 📄 Bản thảo xem trước")
             if "ai_draft_text" in st.session_state and st.session_state["ai_draft_text"]:
                 cur_draft = st.session_state["ai_draft_text"]
                 cur_dtype = st.session_state.get("ai_draft_type", dr_type)
 
-                edited_preview = st.text_area(
-                    "Nội dung bản thảo (có thể sửa trực tiếp tại đây nếu muốn):",
-                    value=cur_draft,
-                    height=420,
-                    key="ai_draft_editor"
-                )
-                st.session_state["ai_draft_text"] = edited_preview
-
-                st.download_button(
-                    "⬇️ Tải về file Word (.docx)",
-                    data=build_draft_docx(edited_preview),
-                    file_name=f"Ban_thao_{re.sub(r'[^a-zA-Z0-9]', '_', cur_dtype)}_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    type="primary",
-                    key="btn_dl_ai_draft"
-                )
-
-                st.markdown("---")
-                fb_txt = st.text_area(
-                    "Chưa ưng ý? Nhập yêu cầu để AI chỉnh sửa tiếp:",
-                    placeholder="VD: Bổ sung thêm mục kinh phí dự kiến; hoặc Viết ngắn gọn và trang trọng hơn...",
-                    height=75,
-                    key="ai_draft_feedback"
-                )
-                cb1, cb2 = st.columns([1.4, 1])
-                with cb1:
-                    if st.button("🔄 Cập nhật bản thảo theo yêu cầu", key="btn_revise_draft"):
-                        if not fb_txt.strip():
-                            st.warning("Vui lòng nhập yêu cầu chỉnh sửa.")
-                        else:
-                            with st.spinner("🤖 AI đang chỉnh sửa bản thảo..."):
-                                new_draft = revise_draft_with_gemini(edited_preview, fb_txt.strip(), cur_dtype)
-                                if new_draft:
-                                    st.session_state["ai_draft_text"] = new_draft
-                                    st.rerun()
-                with cb2:
-                    if st.button("🗑️ Xóa bản thảo tạm", key="btn_clear_draft"):
+                with h_c2:
+                    st.download_button(
+                        "⬇️ Tải Word (.docx)",
+                        data=build_draft_docx(cur_draft),
+                        file_name=f"Ban_thao_{re.sub(r'[^a-zA-Z0-9]', '_', cur_dtype)}_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        type="primary",
+                        use_container_width=True,
+                        key="btn_dl_ai_draft"
+                    )
+                with h_c3:
+                    if st.button("🗑️ Xóa", use_container_width=True, key="btn_clear_draft"):
                         st.session_state.pop("ai_draft_text", None)
                         st.session_state.pop("ai_draft_type", None)
+                        st.session_state.pop("ai_draft_history", None)
                         st.rerun()
+
+                tab_view, tab_edit = st.tabs(["👁️ Xem dạng văn bản", "✏️ Sửa trực tiếp"])
+                with tab_view:
+                    st.markdown(f'<div class="paper-preview">\n\n{cur_draft}\n\n</div>', unsafe_allow_html=True)
+                with tab_edit:
+                    edited_txt = st.text_area(
+                        "Chỉnh tay trực tiếp (Markdown):",
+                        value=cur_draft,
+                        height=440,
+                        label_visibility="collapsed",
+                        key="ai_draft_manual_edit"
+                    )
+                    if st.button("💾 Áp dụng chỉnh sửa tay", key="btn_apply_manual_edit"):
+                        st.session_state["ai_draft_text"] = edited_txt
+                        st.rerun()
+
+                st.markdown("---")
+                st.markdown("###### 💬 Trao đổi chỉnh sửa với AI (giống NotebookLM)")
+                for msg in st.session_state.get("ai_draft_history", [])[-4:]:
+                    with st.chat_message(msg["role"]):
+                        st.markdown(msg["content"])
+
+                chat_req = st.text_input(
+                    "Nhập yêu cầu sửa tiếp...",
+                    key="ai_draft_chat_input",
+                    label_visibility="collapsed",
+                    placeholder="VD: 'Viết ngắn gọn lại mục 2', 'Thêm nơi nhận Ban Giám hiệu'..."
+                )
+                if st.button("🔄 Gửi yêu cầu sửa", key="btn_revise_draft"):
+                    if chat_req.strip():
+                        api_key = st.secrets.get("gemini", {}).get("api_key", "")
+                        if not api_key:
+                            st.error("⚠️ Chưa cấu hình [gemini] api_key trong Secrets.")
+                        else:
+                            with st.spinner("🤖 AI đang cập nhật bản thảo..."):
+                                try:
+                                    rev_prompt = f"""
+                                    Bạn là chuyên viên soạn thảo văn bản hành chính tại Đại học Y Dược TP.HCM.
+                                    Dưới đây là bản thảo **{cur_dtype}** hiện tại:
+                                    ---
+                                    {cur_draft}
+                                    ---
+                                    YÊU CẦU CHỈNH SỬA CỦA NGƯỜI DÙNG:
+                                    "{chat_req.strip()}"
+
+                                    Hãy cập nhật lại bản thảo theo đúng yêu cầu trên, giữ nguyên các phần đã ổn định và thể thức hành chính chuẩn.
+                                    Trình bày bằng Markdown sạch đẹp, chỉ trả về toàn bộ văn bản sau khi chỉnh sửa.
+                                    """
+                                    resp_rev = _call_gemini_fallback(
+                                        api_key=api_key,
+                                        contents=rev_prompt,
+                                        config=types.GenerateContentConfig(temperature=0.3)
+                                    )
+                                    st.session_state["ai_draft_text"] = resp_rev.text
+                                    hist = st.session_state.get("ai_draft_history", [])
+                                    hist.append({"role": "user", "content": chat_req.strip()})
+                                    hist.append({"role": "assistant", "content": "Đã cập nhật bản thảo theo yêu cầu mới."})
+                                    st.session_state["ai_draft_history"] = hist
+                                    st.rerun()
+                                except Exception as e:
+                                    st.error(f"Lỗi AI chỉnh sửa bản thảo: {e}")
             else:
-                st.info("👈 Điền thông tin bên trái (kèm file mẫu nếu có) và bấm **AI Soạn thảo ngay** để xem bản thảo hiển thị tại đây.")
+                st.info("👈 Tải văn bản mẫu/nguồn tham khảo (nếu có), nhập thông tin bên trái rồi bấm **Tạo bản thảo mới** để xem kết quả định dạng đẹp tại đây.")
 
 # ##############################################################################
-# PHÂN HỆ D: TÓM TẮT VĂN BẢN (CHỈ DÙNG BỘ NHỚ TẠM - KHÔNG LƯU ONEDRIVE)
+# PHÂN HỆ D: TÓM TẮT VĂN BẢN (TỰ CHỐNG LỖI 503 - CHỈ DÙNG BỘ NHỚ TẠM)
 # ##############################################################################
 else:
     if not check_vanban_auth(require_leader=False):
         st.stop()
 
-    st.markdown('<div class="table-title">📄 Tóm tắt văn bản nhanh bằng AI (PDF / Word)</div>', unsafe_allow_html=True)
+    import time
+
+    GEMINI_MODEL_CHAIN_SUM = [
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+    ]
+
+    def _call_gemini_sum_fallback(api_key: str, contents, config=None):
+        client = genai.Client(api_key=api_key)
+        last_err = None
+        for model_name in GEMINI_MODEL_CHAIN_SUM:
+            for attempt in range(2):
+                try:
+                    if config is not None:
+                        return client.models.generate_content(
+                            model=model_name, contents=contents, config=config
+                        )
+                    return client.models.generate_content(
+                        model=model_name, contents=contents
+                    )
+                except Exception as e:
+                    last_err = e
+                    err_str = str(e)
+                    if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    raise e
+        raise last_err
+
+    def _extract_sum_parts(file_bytes: bytes, filename: str, max_pages: int = 10) -> list:
+        parts = []
+        lower = filename.lower()
+        if lower.endswith(".pdf"):
+            doc = fitz.open(stream=file_bytes, filetype="pdf")
+            text_chunks = []
+            for i in range(min(len(doc), max_pages)):
+                page_txt = doc[i].get_text("text").strip()
+                if len(page_txt) >= 80:
+                    text_chunks.append(f"--- Trang {i+1} ---\n{page_txt}")
+                else:
+                    pix = doc[i].get_pixmap(dpi=120)
+                    parts.append(types.Part.from_bytes(data=pix.tobytes("png"), mime_type="image/png"))
+            if text_chunks:
+                parts.insert(0, f"Nội dung trích xuất từ {filename}:\n" + "\n".join(text_chunks))
+        elif lower.endswith(".docx"):
+            doc_text = extract_text_from_uploaded_doc(file_bytes, filename)
+            if doc_text.strip():
+                parts.append(f"Nội dung file {filename}:\n{doc_text}")
+        elif lower.endswith(".txt"):
+            txt = file_bytes.decode("utf-8", errors="ignore").strip()
+            if txt:
+                parts.append(f"Nội dung file {filename}:\n{txt}")
+        return parts
+
+    st.markdown('<div class="table-title">📄 Tóm tắt văn bản nhanh bằng AI (PDF / Word / TXT)</div>', unsafe_allow_html=True)
     st.caption("ℹ️ File tải lên chỉ xử lý tạm thời trong bộ nhớ để AI tóm tắt — không lưu lên OneDrive hay ghi vào sổ công văn.")
 
     up_sum_file = st.file_uploader(
-        "Chọn file văn bản cần tóm tắt (.pdf hoặc .docx):",
-        type=["pdf", "docx"],
+        "Chọn file văn bản cần tóm tắt (.pdf, .docx hoặc .txt):",
+        type=["pdf", "docx", "txt"],
         key="tmp_sum_uploader"
     )
 
     if up_sum_file is not None:
         if st.button("🤖 Bắt đầu tóm tắt (2 phiên bản: Ngắn & Dài)", type="primary", key="btn_run_sum"):
-            with st.spinner("🤖 AI đang đọc văn bản và tạo 2 bản tóm tắt..."):
-                try:
-                    res_sum = summarize_document_with_gemini(up_sum_file.getvalue(), up_sum_file.name)
-                    if res_sum:
-                        st.session_state["tmp_sum_result"] = res_sum
-                except Exception as e:
-                    st.error(f"Lỗi AI tóm tắt văn bản: {e}")
+            api_key = st.secrets.get("gemini", {}).get("api_key", "")
+            if not api_key:
+                st.error("⚠️ Chưa cấu hình [gemini] api_key trong Secrets.")
+            else:
+                with st.spinner("🤖 AI đang đọc văn bản và tạo 2 bản tóm tắt..."):
+                    try:
+                        contents = _extract_sum_parts(up_sum_file.getvalue(), up_sum_file.name, max_pages=10)
+                        if not contents:
+                            st.warning("Không đọc được nội dung từ file này.")
+                        else:
+                            sum_prompt = """
+                            Bạn là trợ lý hành chính chuyên nghiệp tại Đại học Y Dược TPHCM (UMP).
+                            Hãy đọc kỹ văn bản đính kèm và tóm tắt thành 2 phiên bản dưới dạng JSON với ĐÚNG 3 khóa sau:
+                            {
+                              "tieu_de": "Tên ngắn gọn của văn bản (Số ký hiệu nếu có + trích yếu chính)",
+                              "tom_tat_ngan": "Bản tóm tắt NGẮN (khoảng 4-6 dòng gạch đầu dòng súc tích): cơ quan ban hành, mục đích chính, yêu cầu/hành động cần làm, thời hạn (nếu có).",
+                              "tom_tat_dai": "Bản tóm tắt DÀI (chi tiết, chia rõ các mục: 1. Thông tin chung; 2. Bối cảnh & Mục đích; 3. Nội dung/nhiệm vụ trọng tâm; 4. Tổ chức thực hiện; 5. Thời hạn & Lưu ý)."
+                            }
+                            Chỉ trả về duy nhất JSON hợp lệ, không thêm giải thích markdown.
+                            """
+                            contents.append(sum_prompt)
+                            resp_sum = _call_gemini_sum_fallback(
+                                api_key=api_key,
+                                contents=contents,
+                                config=types.GenerateContentConfig(
+                                    response_mime_type="application/json",
+                                    temperature=0.2
+                                )
+                            )
+                            st.session_state["tmp_sum_result"] = json.loads(resp_sum.text)
+                    except Exception as e:
+                        st.error(f"Lỗi AI tóm tắt văn bản: {e}")
 
     if "tmp_sum_result" in st.session_state and st.session_state["tmp_sum_result"]:
         res = st.session_state["tmp_sum_result"]
@@ -1989,6 +2236,9 @@ else:
             if st.button("🗑️ Xóa kết quả tạm", key="btn_clear_tmp_sum"):
                 st.session_state.pop("tmp_sum_result", None)
                 st.rerun()
+
+st.markdown("---")
+st.markdown("Copyright © 2026 Bản quyền thuộc về - Phòng Hành chính Tổng hợp, Đại học Y Dược TPHCM")
 
 st.markdown("---")
 st.markdown("Copyright © 2026 Bản quyền thuộc về - Phòng Hành chính Tổng hợp, Đại học Y Dược TPHCM")
