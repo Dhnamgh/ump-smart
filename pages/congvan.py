@@ -1703,7 +1703,10 @@ Trân trọng.
                                 with st.spinner("Đang tải dự thảo lên hệ thống và gửi thông báo cho Lãnh đạo..."):
                                     stored_draft = row.get("File dự thảo nộp", "")
                                     if up_draft is not None:
-                                        stored_draft = f"{did}_DUTHAO_{up_draft.name}"
+                                        base_name, ext = re.sub(r"^CVDI_\d+_\d+_(GOIY_|DUTHAO_)+", "", up_draft.name).rsplit(".", 1)
+                                        base_name = re.sub(r"\s*\(Edited by [^)]+\)\s*$", "", base_name).strip()
+                                        short_staff_name = row["Chuyên viên chủ trì"].strip().split()[-1]
+                                        stored_draft = f"{base_name} (Edited by {short_staff_name}).{ext}"
                                         upload_file_to_onedrive(
                                             up_draft.getvalue(),
                                             DRAFT_CV_DI_FOLDER_PATH,
