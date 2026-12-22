@@ -171,14 +171,23 @@ CV_DI_COLUMNS = [
     "File dự thảo nộp",
     "Hướng xử lý tiếp theo",
     "Ý kiến chỉ đạo của Lãnh đạo",
+    "File Lãnh đạo sửa trả về",
     "Thời gian cập nhật"
 ]
 
 def clean_text(val):
     if val is None or pd.isna(val):
         return ""
+    # Nếu là số thực nhưng thực chất là số nguyên (VD: 6003.0) -> bỏ .0
+    if isinstance(val, float) and val.is_integer():
+        return str(int(val))
     s = str(val).strip()
-    return "" if s.lower() in ["nan", "nat", "none"] else s
+    if s.lower() in ["nan", "nat", "none"]:
+        return ""
+    # Xử lý thêm trường hợp chuỗi đã bị lưu thành "6003.0" trong Excel
+    if re.fullmatch(r"\d+\.0+", s):
+        s = s.split(".")[0]
+    return s
 
 def norm_name(s: str) -> str:
     s = unicodedata.normalize("NFC", clean_text(s)).lower()
@@ -1465,6 +1474,7 @@ elif cv_mode == "📤 Công văn đi (Soạn & Duyệt)":
                                 "File dự thảo nộp": "",
                                 "Hướng xử lý tiếp theo": "",
                                 "Ý kiến chỉ đạo của Lãnh đạo": "",
+                                "File Lãnh đạo sửa trả về": "",
                                 "Thời gian cập nhật": datetime.now().strftime("%d/%m/%Y %H:%M")
                             }
 
@@ -1550,7 +1560,11 @@ Trân trọng.
                                 height=90,
                                 key=f"txt_di_fb_{did}"
                             )
-
+                            ld_revised_file = st.file_uploader(
+                                "Đính kèm file Lãnh đạo đã sửa (Word, PDF... nếu có):",
+                                type=["docx", "doc", "pdf", "xlsx", "xls", "zip"],
+                                key=f"up_di_ld_rev_{did}"
+                            )
                         if st.button("📤 Xác nhận duyệt & Gửi chỉ đạo về cho Chuyên viên", type="primary", key=f"btn_di_approve_{did}"):
                             if "chỉnh sửa" in next_action and not ld_feedback.strip():
                                 st.warning("⚠️ Vui lòng nhập nội dung góp ý chỉnh sửa để chuyên viên thực hiện.")
@@ -1572,6 +1586,21 @@ Trân trọng.
                                         df_cur.at[ri, "Trạng thái xử lý"] = new_st
                                         df_cur.at[ri, "Hướng xử lý tiếp theo"] = next_action
                                         df_cur.at[ri, "Ý kiến chỉ đạo của Lãnh đạo"] = ld_feedback.strip()
+                                        
+                                        rev_fname = row.get("File Lãnh đạo sửa trả về", "")
+                                        if ld_revised_file is not None:
+                                            base_name, ext = re.sub(
+                                                r"\s*\(Edited by [^)]+\)\s*", "", ld_revised_file.name
+                                            ).rsplit(".", 1)
+                                            rev_fname = f"{base_name.strip()} (Edited by LD).{ext}"
+                                            upload_file_to_onedrive(
+                                                ld_revised_file.getvalue(),
+                                                DRAFT_CV_DI_FOLDER_PATH,
+                                                rev_fname,
+                                                ld_revised_file.type or "application/octet-stream"
+                                            )
+                                        df_cur.at[ri, "File Lãnh đạo sửa trả về"] = rev_fname
+                                        df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
                                         df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
                                         if save_cv_di_excel(df_cur):
                                             rec_emails = [e.strip() for e in row.get("Email chuyên viên", "").split(",") if "@" in e]
