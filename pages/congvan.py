@@ -2244,59 +2244,60 @@ Chỉ trả về JSON thuần, không bọc markdown, không giải thích thêm
                         type="primary",
                         key="btn_dl_bc_luu_vb_di",
                     )
+
                 st.markdown("---")
-                    st.markdown("#### 🔍 Xem / Tải file gốc từ OneDrive")
-                    df_view_files = df_f[df_f["TÊN FILE PDF"].astype(str).str.strip() != ""].copy()
-                    if df_view_files.empty:
-                        st.caption("Không có file đính kèm nào trong danh sách đang lọc.")
-                    else:
-                        opts_map = {}
-                        for _, rf in df_view_files.iterrows():
-                            label = f"{rf.get('SỐ VB', '')} ({rf.get('NGÀY THÁNG VB', '')}) — {rf.get('TÊN FILE PDF', '')}"
-                            opts_map[label] = str(rf.get("TÊN FILE PDF", "")).strip()
+                st.markdown("#### 🔍 Xem / Tải file gốc từ OneDrive")
+                df_view_files = df_f[df_f["TÊN FILE PDF"].astype(str).str.strip() != ""].copy()
+                if df_view_files.empty:
+                    st.caption("Không có file đính kèm nào trong danh sách đang lọc.")
+                else:
+                    opts_map = {}
+                    for _, rf in df_view_files.iterrows():
+                        label = f"{rf.get('SỐ VB', '')} ({rf.get('NGÀY THÁNG VB', '')}) — {rf.get('TÊN FILE PDF', '')}"
+                        opts_map[label] = str(rf.get("TÊN FILE PDF", "")).strip()
 
-                        sel_label = st.selectbox("Chọn văn bản để xem hoặc tải file gốc:", list(opts_map.keys()), key="sel_view_luu_file")
-                        sel_fname = opts_map[sel_label]
+                    sel_label = st.selectbox("Chọn văn bản để xem hoặc tải file gốc:", list(opts_map.keys()), key="sel_view_luu_file")
+                    sel_fname = opts_map[sel_label]
 
-                        if st.button("📂 Mở / Tải file gốc", key="btn_load_orig_luu_vb"):
-                            with st.spinner(f"Đang tải '{sel_fname}' từ OneDrive..."):
-                                orig_bytes = download_file_from_onedrive(LUU_VB_DI_FOLDER_PATH, sel_fname)
-                                if not orig_bytes:
-                                    st.error(f"Không tìm thấy file '{sel_fname}' trên OneDrive.")
-                                else:
-                                    st.session_state["luu_orig_fname"] = sel_fname
-                                    st.session_state["luu_orig_bytes"] = orig_bytes
+                    if st.button("📂 Mở / Tải file gốc", key="btn_load_orig_luu_vb"):
+                        with st.spinner(f"Đang tải '{sel_fname}' từ OneDrive..."):
+                            orig_bytes = download_file_from_onedrive(LUU_VB_DI_FOLDER_PATH, sel_fname)
+                            if not orig_bytes:
+                                st.error(f"Không tìm thấy file '{sel_fname}' trên OneDrive.")
+                            else:
+                                st.session_state["luu_orig_fname"] = sel_fname
+                                st.session_state["luu_orig_bytes"] = orig_bytes
 
-                        if st.session_state.get("luu_orig_fname") == sel_fname and st.session_state.get("luu_orig_bytes"):
-                            ob = st.session_state["luu_orig_bytes"]
-                            ext = sel_fname.rsplit(".", 1)[-1].lower() if "." in sel_fname else "pdf"
-                            mime_dl = "application/pdf" if ext == "pdf" else f"image/{ext}"
-                            st.download_button(
-                                label=f"⬇️ Tải về máy ({sel_fname})",
-                                data=ob,
-                                file_name=sel_fname,
-                                mime=mime_dl,
-                                type="primary",
-                                key="btn_dl_orig_luu_vb",
-                            )
-                            if ext in ("png", "jpg", "jpeg"):
-                                st.image(ob, caption=sel_fname, use_container_width=True)
-                            elif ext == "pdf":
-                                import base64
-                                b64_pdf = base64.b64encode(ob).decode("utf-8")
-                                pdf_html = f'<iframe src="data:application/pdf;base64,{b64_pdf}" width="100%" height="650" type="application/pdf"></iframe>'
-                                st.markdown(pdf_html, unsafe_allow_html=True)
+                    if st.session_state.get("luu_orig_fname") == sel_fname and st.session_state.get("luu_orig_bytes"):
+                        ob = st.session_state["luu_orig_bytes"]
+                        ext = sel_fname.rsplit(".", 1)[-1].lower() if "." in sel_fname else "pdf"
+                        mime_dl = "application/pdf" if ext == "pdf" else f"image/{ext}"
+                        st.download_button(
+                            label=f"⬇️ Tải về máy ({sel_fname})",
+                            data=ob,
+                            file_name=sel_fname,
+                            mime=mime_dl,
+                            type="primary",
+                            key="btn_dl_orig_luu_vb",
+                        )
+                        if ext in ("png", "jpg", "jpeg"):
+                            st.image(ob, caption=sel_fname, use_container_width=True)
+                        elif ext == "pdf":
+                            import base64
+                            b64_pdf = base64.b64encode(ob).decode("utf-8")
+                            pdf_html = f'<iframe src="data:application/pdf;base64,{b64_pdf}" width="100%" height="650" type="application/pdf"></iframe>'
+                            st.markdown(pdf_html, unsafe_allow_html=True)
 
-                    with st.expander("🧹 Dọn các dòng trùng lặp hiện có trong Excel"):
-                        if st.button("Xóa các dòng trùng (giữ bản mới nhất)", key="btn_dedup_luu_vb"):
-                            df_clean = _read_luu_vb()
-                            if not df_clean.empty:
-                                before_n = len(df_clean)
-                                df_clean = df_clean.drop_duplicates(subset=["SỐ VB", "NGÀY THÁNG VB"], keep="last").reset_index(drop=True)
-                                after_n = len(df_clean)
-                                if _save_luu_vb(df_clean):
-                                    st.success(f"Đã dọn xong! Giảm từ {before_n} dòng xuống còn {after_n} dòng.")
-                                    st.rerun()
+                with st.expander("🧹 Dọn các dòng trùng lặp hiện có trong Excel"):
+                    if st.button("Xóa các dòng trùng (giữ bản mới nhất)", key="btn_dedup_luu_vb"):
+                        df_clean = _read_luu_vb()
+                        if not df_clean.empty:
+                            before_n = len(df_clean)
+                            df_clean = df_clean.drop_duplicates(subset=["SỐ VB", "NGÀY THÁNG VB"], keep="last").reset_index(drop=True)
+                            after_n = len(df_clean)
+                            if _save_luu_vb(df_clean):
+                                st.success(f"Đã dọn xong! Giảm từ {before_n} dòng xuống còn {after_n} dòng.")
+                                st.rerun()
 # ##############################################################################
 # PHÂN HỆ C: SOẠN THẢO VĂN BẢN BẰNG AI (KIỂU NOTEBOOKLM - TỰ CHỐNG LỖI 503)
 # ##############################################################################
