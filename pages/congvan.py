@@ -1909,7 +1909,7 @@ Trân trọng.
         ]
 
         def _save_luu_vb(df_save: pd.DataFrame) -> bool:
-            return save_excel_onedrive(df_save, LUU_VB_DI_EXCEL_PATH, LUU_VB_DI_COLUMNS)
+            return save_excel_onedrive(df_save.reindex(columns=LUU_VB_DI_COLUMNS, fill_value=""), LUU_VB_DI_EXCEL_PATH)
 
         def _read_luu_vb() -> pd.DataFrame:
             return read_excel_onedrive(LUU_VB_DI_EXCEL_PATH, LUU_VB_DI_COLUMNS, _save_luu_vb)
