@@ -1646,6 +1646,111 @@ Trân trọng.
             st.success(st.session_state.pop("cv_di_staff_msg"))
 
         st.markdown('<div class="table-title">✍️ Nhiệm vụ soạn thảo & Trình duyệt Công văn đi (Mới nhất trên cùng)</div>', unsafe_allow_html=True)
+        with st.expander("➕ Chuyên viên chủ động soạn & trình Lãnh đạo duyệt (không chờ giao việc)", expanded=False):
+            pc1, pc2, pc3 = st.columns([1.2, 1.4, 1.4])
+            with pc1:
+                pro_loai = st.selectbox(
+                    "Loại văn bản:",
+                    ["Công văn", "Kế hoạch", "Báo cáo", "Thông báo", "Tờ trình", "Quyết định / Quy định", "Khác"],
+                    key="pro_di_loai"
+                )
+            with pc2:
+                pro_staff = st.selectbox("Chuyên viên trình (*):", uploader_names, key="pro_di_staff")
+            with pc3:
+                pro_leader = st.selectbox("Trình Lãnh đạo duyệt (*):", leader_names, key="pro_di_leader")
+
+            pc4, pc5 = st.columns([2, 1])
+            with pc4:
+                pro_title = st.text_input(
+                    "Tiêu đề / Trích yếu văn bản (*):",
+                    placeholder="Ví dụ: Tờ trình về việc tổ chức Workshop ERP",
+                    key="pro_di_title"
+                )
+            with pc5:
+                pro_deadline = st.date_input("Hạn mong muốn duyệt:", value=None, format="DD/MM/YYYY", key="pro_di_deadline")
+
+            pro_note = st.text_area(
+                "Nội dung tóm tắt / Đề xuất trình Lãnh đạo (*):",
+                height=80,
+                placeholder="Ghi ngắn gọn lý do trình, nội dung chính cần Lãnh đạo xem xét phê duyệt...",
+                key="pro_di_note"
+            )
+            pro_file = st.file_uploader(
+                "Đính kèm file dự thảo (Word, PDF, Excel...):",
+                type=["docx", "doc", "pdf", "xlsx", "xls", "zip"],
+                key="pro_di_file"
+            )
+
+            if st.button("📤 Gửi Lãnh đạo xét duyệt ngay", type="primary", key="btn_pro_send_ld"):
+                if not pro_title.strip() or (not pro_note.strip() and pro_file is None):
+                    st.warning("⚠️ Vui lòng nhập Tiêu đề và đính kèm file dự thảo hoặc ghi nội dung trình.")
+                else:
+                    with st.spinner("Đang tải dự thảo lên hệ thống và gửi email cho Lãnh đạo..."):
+                        new_id = f"CVDI_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+                        stored_draft = ""
+                        if pro_file is not None:
+                            short_staff_name = pro_staff.strip().split()[-1]
+                            if "." in pro_file.name:
+                                base_name, ext = pro_file.name.rsplit(".", 1)
+                                base_name = re.sub(r"\s*\(Edited by [^)]+\)\s*$", "", base_name).strip()
+                                stored_draft = f"{base_name} (Edited by {short_staff_name}).{ext}"
+                            else:
+                                stored_draft = pro_file.name
+                            upload_file_to_onedrive(
+                                pro_file.getvalue(),
+                                DRAFT_CV_DI_FOLDER_PATH,
+                                stored_draft,
+                                pro_file.type or "application/octet-stream"
+                            )
+
+                        staff_email = staff_email_map.get(pro_staff, "")
+                        deadline_str = pro_deadline.strftime("%d/%m/%Y") if pro_deadline else ""
+                        new_row = {
+                            "ID": new_id,
+                            "Loại văn bản": pro_loai,
+                            "Tiêu đề / Trích yếu dự thảo": pro_title.strip(),
+                            "Nội dung chỉ đạo soạn thảo": "(Chuyên viên chủ động soạn & trình duyệt)",
+                            "Hạn hoàn thành": deadline_str,
+                            "Lãnh đạo giao việc": pro_leader,
+                            "Chuyên viên chủ trì": pro_staff,
+                            "Chuyên viên phối hợp": "",
+                            "Email chuyên viên": staff_email,
+                            "File tài liệu giao việc": "",
+                            "Trạng thái xử lý": "Chờ Lãnh đạo xét duyệt",
+                            "Báo cáo của chuyên viên": pro_note.strip(),
+                            "File dự thảo nộp": stored_draft,
+                            "Hướng xử lý tiếp theo": "",
+                            "Ý kiến chỉ đạo của Lãnh đạo": "",
+                            "File Lãnh đạo sửa trả về": "",
+                            "Thời gian cập nhật": datetime.now().strftime("%d/%m/%Y %H:%M")
+                        }
+
+                        df_cur = read_cv_di_excel()
+                        df_cur = pd.concat([pd.DataFrame([new_row]), df_cur], ignore_index=True)
+                        if save_cv_di_excel(df_cur):
+                            ld_email = staff_email_map.get(pro_leader, "")
+                            m_note = ""
+                            if ld_email and "@" in ld_email:
+                                subj = f"📑 [CHỦ ĐỘNG TRÌNH DUYỆT {pro_loai.upper()}] {pro_title.strip()[:70]}"
+                                body = f"""Kính gửi {pro_leader},
+
+Chuyên viên {pro_staff} vừa chủ động soạn thảo và trình dự thảo văn bản đi lên hệ thống:
+- Loại văn bản: {pro_loai}
+- Tiêu đề / Trích yếu: {pro_title.strip()}
+- Nội dung trình: {pro_note.strip() or '(Đính kèm file dự thảo)'}
+- File đính kèm: {stored_draft or 'Không có'}
+- Hạn mong muốn duyệt: {deadline_str or 'Theo sắp xếp của Lãnh đạo'}
+
+Kính mời Lãnh đạo truy cập {PORTAL_URL} (mục Công văn -> 'Công văn đi' -> 'Lãnh đạo giao & Duyệt') để tải file đọc và phê duyệt.
+
+Trân trọng.
+"""
+                                ok_m, msg_m = send_system_email([ld_email], subj, body)
+                                m_note = f" ({msg_m})" if ok_m else f" (⚠️ {msg_m})"
+                            else:
+                                m_note = f" (⚠️ Chưa có email của '{pro_leader}' trong file nhân sự)"
+                            st.session_state["cv_di_staff_msg"] = f"📤 Đã gửi dự thảo '{pro_title.strip()}' trình {pro_leader}{m_note}"
+                            st.rerun()
         filter_staff = st.selectbox("Lọc theo Chuyên viên:", ["Tất cả chuyên viên"] + uploader_names, key="flt_di_staff")
 
         active_di_df = df_cv_di[df_cv_di["Trạng thái xử lý"] != "Đã hoàn thành / Ban hành"].copy() if not df_cv_di.empty else pd.DataFrame()
