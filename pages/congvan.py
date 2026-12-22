@@ -2165,7 +2165,7 @@ Chỉ trả về JSON thuần, không bọc markdown, không giải thích thêm
             else:
                 df_all["_dt"] = pd.to_datetime(df_all["NGÀY THÁNG VB"], format="%d/%m/%Y", errors="coerce")
                 cb1, cb2, cb3 = st.columns([1.2, 1.2, 1.4])
-                mode = cb1.selectbox("Báo cáo theo:", ["Theo Ngày", "Theo Tuần", "Theo Tháng", "Theo Năm", "Tất cả"])
+                mode = cb1.selectbox("Báo cáo theo:", ["Tất cả", "Theo Ngày", "Theo Tuần", "Theo Tháng", "Theo Năm"])
                 loai_filter = cb2.multiselect("Lọc loại VB:", sorted(df_all["LOẠI VB"].dropna().unique().tolist()))
 
                 df_f = df_all.copy()
