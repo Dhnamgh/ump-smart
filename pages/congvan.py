@@ -2120,22 +2120,30 @@ Chỉ trả về JSON thuần, không bọc markdown, không giải thích thêm
                         if to_save.empty:
                             st.warning("Chưa chọn dòng nào để lưu.")
                         else:
-                            with st.spinner(f"Đang tải {len(to_save)} file và lưu vào Excel..."):
+                            with st.spinner(f"Đang tải {len(to_save)} file và lưu vào Excel (tự kiểm tra trùng)..."):
                                 df_luu = _read_luu_vb()
-                                new_records = []
                                 now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
                                 user_save = st.session_state.get("current_user_name", "")
+                                added_cnt = 0
+                                updated_cnt = 0
+
+                                def _norm(val):
+                                    return str(val or "").strip().lower()
+
                                 for idx_r, r in to_save.iterrows():
+                                    so_vb = str(r.get("SỐ VB", "")).strip()
+                                    ngay_vb = str(r.get("NGÀY THÁNG VB", "")).strip()
                                     fname = str(r.get("TÊN FILE PDF", "")).strip()
+
                                     if fname in st.session_state["luu_batch_file_map"]:
                                         fb, fm = st.session_state["luu_batch_file_map"][fname]
                                         upload_file_to_onedrive(fb, LUU_VB_DI_FOLDER_PATH, fname, fm)
-                                    new_records.append({
-                                        "ID": f"{int(time.time())}_{idx_r}",
-                                        "SỐ VB": str(r.get("SỐ VB", "")).strip(),
+
+                                    rec = {
+                                        "SỐ VB": so_vb,
                                         "LOẠI VB": str(r.get("LOẠI VB", "Công văn")).strip(),
                                         "ĐƠN VỊ SOẠN THẢO VB": str(r.get("ĐƠN VỊ SOẠN THẢO VB", "")).strip(),
-                                        "NGÀY THÁNG VB": str(r.get("NGÀY THÁNG VB", "")).strip(),
+                                        "NGÀY THÁNG VB": ngay_vb,
                                         "TRÍCH YẾU NỘI DUNG VB": str(r.get("TRÍCH YẾU NỘI DUNG VB", "")).strip(),
                                         "ĐƠN VỊ NHẬN": str(r.get("ĐƠN VỊ NHẬN", "")).strip(),
                                         "NGƯỜI KÝ": str(r.get("NGƯỜI KÝ", "")).strip(),
@@ -2143,13 +2151,37 @@ Chỉ trả về JSON thuần, không bọc markdown, không giải thích thêm
                                         "TÊN FILE PDF": fname,
                                         "NGƯỜI LƯU": user_save,
                                         "THỜI GIAN CẬP NHẬT": now_str,
-                                    })
-                                df_luu = pd.concat([df_luu, pd.DataFrame(new_records)], ignore_index=True)
+                                    }
+
+                                    # Kiểm tra trùng theo (SỐ VB + NGÀY THÁNG VB) hoặc TÊN FILE PDF
+                                    dup_idx = []
+                                    if not df_luu.empty:
+                                        cond_so_ngay = (
+                                            (df_luu["SỐ VB"].apply(_norm) == _norm(so_vb)) &
+                                            (df_luu["NGÀY THÁNG VB"].apply(_norm) == _norm(ngay_vb)) &
+                                            (_norm(so_vb) != "")
+                                        )
+                                        cond_file = (
+                                            (df_luu["TÊN FILE PDF"].apply(_norm) == _norm(fname)) &
+                                            (_norm(fname) != "")
+                                        )
+                                        dup_idx = df_luu.index[cond_so_ngay | cond_file].tolist()
+
+                                    if dup_idx:
+                                        ri = dup_idx[0]
+                                        for k, v in rec.items():
+                                            df_luu.at[ri, k] = v
+                                        updated_cnt += 1
+                                    else:
+                                        rec["ID"] = f"{int(time.time())}_{idx_r}"
+                                        df_luu = pd.concat([df_luu, pd.DataFrame([rec])], ignore_index=True)
+                                        added_cnt += 1
+
                                 if _save_luu_vb(df_luu):
                                     st.session_state["luu_batch_rows"] = []
                                     st.session_state["luu_batch_sigs"] = set()
                                     st.session_state["luu_batch_file_map"] = {}
-                                    st.success(f"✅ Đã lưu thành công {len(new_records)} văn bản đi!")
+                                    st.success(f"✅ Hoàn tất! Thêm mới: {added_cnt} văn bản | Cập nhật đè (do trùng): {updated_cnt} văn bản.")
                                     st.rerun()
                 with c_b2:
                     if st.button("🗑️ Xóa danh sách tạm", key="btn_clear_batch_luu"):
@@ -2212,6 +2244,59 @@ Chỉ trả về JSON thuần, không bọc markdown, không giải thích thêm
                         type="primary",
                         key="btn_dl_bc_luu_vb_di",
                     )
+                st.markdown("---")
+                    st.markdown("#### 🔍 Xem / Tải file gốc từ OneDrive")
+                    df_view_files = df_f[df_f["TÊN FILE PDF"].astype(str).str.strip() != ""].copy()
+                    if df_view_files.empty:
+                        st.caption("Không có file đính kèm nào trong danh sách đang lọc.")
+                    else:
+                        opts_map = {}
+                        for _, rf in df_view_files.iterrows():
+                            label = f"{rf.get('SỐ VB', '')} ({rf.get('NGÀY THÁNG VB', '')}) — {rf.get('TÊN FILE PDF', '')}"
+                            opts_map[label] = str(rf.get("TÊN FILE PDF", "")).strip()
+
+                        sel_label = st.selectbox("Chọn văn bản để xem hoặc tải file gốc:", list(opts_map.keys()), key="sel_view_luu_file")
+                        sel_fname = opts_map[sel_label]
+
+                        if st.button("📂 Mở / Tải file gốc", key="btn_load_orig_luu_vb"):
+                            with st.spinner(f"Đang tải '{sel_fname}' từ OneDrive..."):
+                                orig_bytes = download_file_from_onedrive(LUU_VB_DI_FOLDER_PATH, sel_fname)
+                                if not orig_bytes:
+                                    st.error(f"Không tìm thấy file '{sel_fname}' trên OneDrive.")
+                                else:
+                                    st.session_state["luu_orig_fname"] = sel_fname
+                                    st.session_state["luu_orig_bytes"] = orig_bytes
+
+                        if st.session_state.get("luu_orig_fname") == sel_fname and st.session_state.get("luu_orig_bytes"):
+                            ob = st.session_state["luu_orig_bytes"]
+                            ext = sel_fname.rsplit(".", 1)[-1].lower() if "." in sel_fname else "pdf"
+                            mime_dl = "application/pdf" if ext == "pdf" else f"image/{ext}"
+                            st.download_button(
+                                label=f"⬇️ Tải về máy ({sel_fname})",
+                                data=ob,
+                                file_name=sel_fname,
+                                mime=mime_dl,
+                                type="primary",
+                                key="btn_dl_orig_luu_vb",
+                            )
+                            if ext in ("png", "jpg", "jpeg"):
+                                st.image(ob, caption=sel_fname, use_container_width=True)
+                            elif ext == "pdf":
+                                import base64
+                                b64_pdf = base64.b64encode(ob).decode("utf-8")
+                                pdf_html = f'<iframe src="data:application/pdf;base64,{b64_pdf}" width="100%" height="650" type="application/pdf"></iframe>'
+                                st.markdown(pdf_html, unsafe_allow_html=True)
+
+                    with st.expander("🧹 Dọn các dòng trùng lặp hiện có trong Excel"):
+                        if st.button("Xóa các dòng trùng (giữ bản mới nhất)", key="btn_dedup_luu_vb"):
+                            df_clean = _read_luu_vb()
+                            if not df_clean.empty:
+                                before_n = len(df_clean)
+                                df_clean = df_clean.drop_duplicates(subset=["SỐ VB", "NGÀY THÁNG VB"], keep="last").reset_index(drop=True)
+                                after_n = len(df_clean)
+                                if _save_luu_vb(df_clean):
+                                    st.success(f"Đã dọn xong! Giảm từ {before_n} dòng xuống còn {after_n} dòng.")
+                                    st.rerun()
 # ##############################################################################
 # PHÂN HỆ C: SOẠN THẢO VĂN BẢN BẰNG AI (KIỂU NOTEBOOKLM - TỰ CHỐNG LỖI 503)
 # ##############################################################################
