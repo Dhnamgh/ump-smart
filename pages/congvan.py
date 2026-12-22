@@ -1698,7 +1698,32 @@ Trân trọng.
                                     file_name=ref_f,
                                     key=f"dl_di_ref_{did}"
                                 )
-                        
+                        with st.expander("🔄 Gửi đè file Lãnh đạo sửa (nếu file trước bị sai)"):
+                            replace_f = st.file_uploader(
+                                "Chọn file đúng để thay thế:",
+                                type=["docx", "doc", "pdf", "xlsx", "xls", "zip"],
+                                key=f"rep_ld_f_{did}"
+                            )
+                            if st.button("💾 Cập nhật & Đè file mới", key=f"btn_rep_ld_{did}"):
+                                if replace_f is None:
+                                    st.warning("Vui lòng chọn file mới trước khi bấm cập nhật.")
+                                else:
+                                    with st.spinner("Đang tải file mới và cập nhật..."):
+                                        new_ld_name = replace_f.name
+                                        upload_file_to_onedrive(
+                                            replace_f.getvalue(),
+                                            DRAFT_CV_DI_FOLDER_PATH,
+                                            new_ld_name,
+                                            replace_f.type or "application/octet-stream"
+                                        )
+                                        df_cur = read_cv_di_excel()
+                                        m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(did)].tolist()
+                                        if m_idx:
+                                            df_cur.at[m_idx[0], "File Lãnh đạo sửa trả về"] = new_ld_name
+                                            df_cur.at[m_idx[0], "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                                            if save_cv_di_excel(df_cur):
+                                                st.session_state["cv_di_staff_msg"] = f"✅ Đã gửi đè file mới: {new_ld_name}"
+                                                st.rerun()
                         if cur_st == "Chờ chuyên viên nhận việc":
                             if st.button("✅ Xác nhận đã nhận nhiệm vụ", type="primary", key=f"ack_di_{did}"):
                                 df_cur = read_cv_di_excel()
