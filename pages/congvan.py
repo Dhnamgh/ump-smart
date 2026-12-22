@@ -1680,7 +1680,28 @@ Trân trọng.
                                 f"**📌 Chỉ đạo mới nhất từ Lãnh đạo ({row.get('Hướng xử lý tiếp theo', '')}):**\n\n"
                                 f"{row.get('Ý kiến chỉ đạo của Lãnh đạo', '')}"
                             )
+                        ld_rev_f = row.get("File Lãnh đạo sửa trả về", "")
+                        if ld_rev_f:
+                            ld_rev_bytes = download_file_from_onedrive(DRAFT_CV_DI_FOLDER_PATH, ld_rev_f)
+                            if ld_rev_bytes:
+                                st.download_button(
+                                    label=f"⬇️ Tải file Lãnh đạo đã sửa ({ld_rev_f})",
+                                    data=ld_rev_bytes,
+                                    file_name=ld_rev_f,
+                                    type="primary",
+                                    key=f"dl_di_ld_rev_{did}"
+                                )
 
+                        ref_f = row.get("File tài liệu giao việc", "")
+                        if ref_f:
+                            ref_bytes = download_file_from_onedrive(DRAFT_CV_DI_FOLDER_PATH, ref_f)
+                            if ref_bytes:
+                                st.download_button(
+                                    label=f"⬇️ Tải tài liệu gợi ý ({ref_f})",
+                                    data=ref_bytes,
+                                    file_name=ref_f,
+                                    key=f"dl_di_ref_{did}"
+                                )
                         ref_f = row.get("File tài liệu giao việc", "")
                         if ref_f:
                             ref_bytes = download_file_from_onedrive(DRAFT_CV_DI_FOLDER_PATH, ref_f)
