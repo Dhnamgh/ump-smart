@@ -1943,7 +1943,7 @@ Chỉ trả về JSON thuần, không bọc markdown, không giải thích thêm
 
             client = genai.Client(api_key=api_key)
             part = types.Part.from_bytes(data=file_bytes, mime_type=mime_type or "application/pdf")
-            models_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+            models_try = ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-2.0-flash"]
             last_err = ""
             for m_name in models_try:
                 try:
@@ -2068,7 +2068,8 @@ Chỉ trả về JSON thuần, không bọc markdown, không giải thích thêm
                     if f"{f.name}_{f.size}" not in st.session_state["luu_batch_sigs"]
                 ]
                 if new_files:
-                    with st.status(f"🤖 AI đang tự động đọc {len(new_files)} file văn bản...", expanded=True) as status:
+                    has_err = False
+                    with st.status(f"AI đang tự động đọc {len(new_files)} file văn bản...", expanded=True) as status:
                         for f in new_files:
                             sig = f"{f.name}_{f.size}"
                             f_bytes = f.getvalue()
@@ -2076,7 +2077,8 @@ Chỉ trả về JSON thuần, không bọc markdown, không giải thích thêm
                             st.write(f"Đang đọc: **{f.name}** ...")
                             extracted, err_msg = _ai_extract_luu_vb(f_bytes, f_mime, f.name)
                             if err_msg:
-                                st.warning(f"⚠️ `{f.name}`: {err_msg}")
+                                has_err = True
+                                st.error(f"`{f.name}`: {err_msg}")
                             st.session_state["luu_batch_rows"].append({
                                 "Chọn lưu": True,
                                 "SỐ VB": extracted.get("so_vb", ""),
@@ -2091,7 +2093,10 @@ Chỉ trả về JSON thuần, không bọc markdown, không giải thích thêm
                             })
                             st.session_state["luu_batch_sigs"].add(sig)
                             st.session_state["luu_batch_file_map"][f.name] = (f_bytes, f_mime)
-                        status.update(label=f"✅ Đã đọc xong {len(new_files)} file!", state="complete", expanded=False)
+                        if has_err:
+                            status.update(label="Đọc có lỗi — xem chi tiết bên dưới!", state="error", expanded=True)
+                        else:
+                            status.update(label=f"Đã đọc xong {len(new_files)} file!", state="complete", expanded=False)
 
             if st.session_state["luu_batch_rows"]:
                 st.markdown("**Kiểm tra & chỉnh sửa nhanh trước khi lưu (có thể sửa trực tiếp trên bảng):**")
