@@ -1361,10 +1361,11 @@ elif cv_mode == "📤 Công văn đi (Soạn & Duyệt)":
     lbl_di_1 = f"👔 Lãnh đạo giao & Duyệt 🔴 {num_di_wait_approve}" if num_di_wait_approve > 0 else "👔 Lãnh đạo giao & Duyệt"
     lbl_di_2 = f"✍️ Chuyên viên soạn & Trình 🟡 {num_di_in_progress}" if num_di_in_progress > 0 else "✍️ Chuyên viên soạn & Trình"
     lbl_di_3 = "📋 Sổ theo dõi CV đi"
+    lbl_di_4 = "🗄️ Lưu văn bản đi"
 
     menu_cv_di = st.sidebar.radio(
         "Chức năng Công văn đi",
-        [lbl_di_1, lbl_di_2, lbl_di_3],
+        [lbl_di_1, lbl_di_2, lbl_di_3, lbl_di_4],
         label_visibility="collapsed",
         key="menu_cv_di"
     )
@@ -1824,7 +1825,7 @@ Trân trọng.
     # --------------------------------------------------------------------------
     # TAB 3 (CV ĐI): SỔ THEO DÕI & TRA CỨU TỔNG HỢP
     # --------------------------------------------------------------------------
-    else:
+    elif menu_cv_di == lbl_di_3:
         if not check_vanban_auth(require_leader=False):
             st.stop()
 
@@ -1874,7 +1875,288 @@ Trân trọng.
                 file_name=f"Theo_doi_cong_van_di_PHCTH_{datetime.now().strftime('%Y%m%d')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
+            # --------------------------------------------------------------------------
+    # TAB 4 (CV ĐI): LƯU VĂN BẢN ĐI (AI BÓC TÁCH) & BÁO CÁO XUẤT EXCEL
+    # --------------------------------------------------------------------------
+    elif menu_cv_di == lbl_di_4:
+        if not check_vanban_auth(require_leader=False):
+            st.stop()
 
+        import time
+        from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+        LUU_VB_DI_EXCEL_PATH = "OGSM/CONGVAN/TAP_LUU_VAN_BAN_DI.xlsx"
+        LUU_VB_DI_FOLDER_PATH = "OGSM/CONGVAN/FILE_LUU_VB_DI"
+        LUU_VB_DI_COLUMNS = [
+            "ID",
+            "SỐ VB",
+            "LOẠI VB",
+            "ĐƠN VỊ SOẠN THẢO VB",
+            "NGÀY THÁNG VB",
+            "TRÍCH YẾU NỘI DUNG VB",
+            "ĐƠN VỊ NHẬN",
+            "NGƯỜI KÝ",
+            "GHI CHÚ",
+            "TÊN FILE PDF",
+            "NGƯỜI LƯU",
+            "THỜI GIAN CẬP NHẬT",
+        ]
+        LOAI_VB_OPTIONS = [
+            "Quyết định", "Thông báo", "Kế hoạch", "Báo cáo",
+            "Công văn", "Tờ trình", "Quy chế", "Hướng dẫn", "Khác"
+        ]
+
+        def _save_luu_vb(df_save: pd.DataFrame) -> bool:
+            return save_excel_onedrive(df_save, LUU_VB_DI_EXCEL_PATH, LUU_VB_DI_COLUMNS)
+
+        def _read_luu_vb() -> pd.DataFrame:
+            return read_excel_onedrive(LUU_VB_DI_EXCEL_PATH, LUU_VB_DI_COLUMNS, _save_luu_vb)
+
+        def _ai_extract_luu_vb(file_bytes: bytes, mime_type: str) -> dict:
+            prompt = """
+Bạn là chuyên viên văn thư tại Đại học Y Dược TP. Hồ Chí Minh (ĐHYD TPHCM).
+Hãy đọc kỹ văn bản đi đính kèm (tập trung trang đầu và trang cuối có chữ ký/con dấu/nơi nhận) và trích xuất CHÍNH XÁC dưới dạng JSON gồm đúng các khóa sau:
+{
+  "so_vb": "Số và ký hiệu văn bản, ví dụ: 6152/TB-ĐHYD, 5656/QĐ-ĐHYD, 2661/ĐHYD-HC, 5956/BC-ĐHYD",
+  "loai_vb": "Chọn 1 trong: Quyết định, Thông báo, Kế hoạch, Báo cáo, Công văn, Tờ trình, Quy chế, Hướng dẫn, Khác",
+  "don_vi_soan_thao": "Đơn vị soạn thảo dựa vào ký hiệu sau dấu gạch hoặc dòng 'Lưu: VT, ...' ở Nơi nhận (VD: HC, ĐTĐH, HTĐN, KHTC, TCNS, TCCB, KHCN...)",
+  "ngay_vb": "Ngày tháng năm ban hành theo định dạng dd/mm/yyyy (ví dụ: 21/12/2026)",
+  "trich_yeu": "Trích yếu nội dung ngắn gọn, rõ ràng của văn bản",
+  "don_vi_nhan": "Kính gửi hoặc các đơn vị chính tại mục Nơi nhận (ngăn cách bởi dấu phẩy)",
+  "nguoi_ky": "Họ tên người ký và chức danh ngắn gọn (ví dụ: Trần Diệp Tuấn - Hiệu trưởng, Nguyễn Phúc Hậu - Q.TP HCTH)",
+  "ghi_chu": "Ghi chú ngắn nếu có (căn cứ văn bản nào, ngày hiệu lực, TL. Hiệu trưởng...)"
+}
+Chỉ trả về JSON thuần, không giải thích thêm.
+"""
+            try:
+                part = types.Part.from_bytes(data=file_bytes, mime_type=mime_type or "application/pdf")
+                raw = call_gemini_with_fallback([part, prompt])
+                m = re.search(r"\{.*\}", str(raw), re.DOTALL)
+                if m:
+                    return json.loads(m.group(0))
+            except Exception as e:
+                st.warning(f"AI chưa đọc tự động được ({e}). Vui lòng kiểm tra/nhập tay.")
+            return {}
+
+        def _export_luu_vb_excel(df_export: pd.DataFrame, title: str = "TẬP LƯU VĂN BẢN ĐI") -> bytes:
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "LuuVanBanDi"
+
+            ws.merge_cells("A1:H1")
+            c_title = ws["A1"]
+            c_title.value = title
+            c_title.font = Font(name="Times New Roman", size=14, bold=True)
+            c_title.alignment = Alignment(horizontal="center", vertical="center")
+            ws.row_dimensions[1].height = 28
+
+            headers = [
+                "STT", "SỐ VB", "LOẠI VB / ĐƠN VỊ\nSOẠN THẢO VB", "NGÀY THÁNG\nVB",
+                "TRÍCH YẾU NỘI DUNG VB", "ĐƠN VỊ NHẬN", "NGƯỜI KÝ", "GHI CHÚ"
+            ]
+            thin = Side(style="thin", color="000000")
+            border = Border(left=thin, right=thin, top=thin, bottom=thin)
+            header_fill = PatternFill("solid", fgColor="D9E1F2")
+            month_fill = PatternFill("solid", fgColor="F2F2F2")
+
+            ws.append(headers)
+            for col_idx in range(1, 9):
+                cell = ws.cell(row=2, column=col_idx)
+                cell.font = Font(name="Times New Roman", size=11, bold=True)
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                cell.fill = header_fill
+                cell.border = border
+            ws.row_dimensions[2].height = 30
+
+            df_tmp = df_export.copy()
+            df_tmp["_dt"] = pd.to_datetime(df_tmp["NGÀY THÁNG VB"], format="%d/%m/%Y", errors="coerce")
+            df_tmp = df_tmp.sort_values(by=["_dt", "SỐ VB"], ascending=[True, True], na_position="last")
+
+            cur_row = 3
+            last_month = None
+            stt = 1
+            for _, r in df_tmp.iterrows():
+                dt = r["_dt"]
+                m_label = f"THÁNG {dt.month:02d}/{dt.year}" if pd.notna(dt) else "CHƯA RÕ THÁNG"
+                if m_label != last_month:
+                    ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=8)
+                    mc = ws.cell(row=cur_row, column=1, value=m_label)
+                    mc.font = Font(name="Times New Roman", size=11, bold=True)
+                    mc.fill = month_fill
+                    mc.alignment = Alignment(horizontal="left", vertical="center")
+                    for ci in range(1, 9):
+                        ws.cell(row=cur_row, column=ci).border = border
+                    cur_row += 1
+                    last_month = m_label
+
+                dv_info = f"[{r.get('LOẠI VB', '')}] {r.get('ĐƠN VỊ SOẠN THẢO VB', '')}".strip()
+                ws.append([
+                    stt,
+                    r.get("SỐ VB", ""),
+                    dv_info,
+                    r.get("NGÀY THÁNG VB", ""),
+                    r.get("TRÍCH YẾU NỘI DUNG VB", ""),
+                    r.get("ĐƠN VỊ NHẬN", ""),
+                    r.get("NGƯỜI KÝ", ""),
+                    r.get("GHI CHÚ", ""),
+                ])
+                for ci in range(1, 9):
+                    c = ws.cell(row=cur_row, column=ci)
+                    c.font = Font(name="Times New Roman", size=10.5)
+                    c.border = border
+                    c.alignment = Alignment(
+                        horizontal="center" if ci in (1, 2, 4) else "left",
+                        vertical="center",
+                        wrap_text=True,
+                    )
+                cur_row += 1
+                stt += 1
+
+            for i, w in enumerate([6, 18, 22, 14, 48, 26, 24, 24], start=1):
+                ws.column_dimensions[chr(64 + i)].width = w
+
+            bio = BytesIO()
+            wb.save(bio)
+            return bio.getvalue()
+
+        st.markdown(
+            '<div class="table-title">Lưu trữ văn bản đi (Đơn vị gửi đến) & Báo cáo thống kê</div>',
+            unsafe_allow_html=True,
+        )
+        tab_luu, tab_bc = st.tabs(["Tải file & AI bóc tách lưu", "Báo cáo thống kê & Xuất Excel"])
+
+        with tab_luu:
+            up_archive = st.file_uploader(
+                "Tải văn bản đi đã ký ban hành (PDF/ảnh scan):",
+                type=["pdf", "png", "jpg", "jpeg"],
+                key="up_luu_vb_di",
+            )
+            if up_archive is not None:
+                file_sig = f"{up_archive.name}_{up_archive.size}"
+                if st.session_state.get("luu_ai_sig") != file_sig:
+                    if st.button("AI tự đọc & trích xuất thông tin", type="primary", key="btn_ai_luu_vb"):
+                        with st.spinner("Gemini AI đang đọc văn bản..."):
+                            extracted = _ai_extract_luu_vb(
+                                up_archive.getvalue(),
+                                up_archive.type or "application/pdf",
+                            )
+                            st.session_state["luu_ai_data"] = extracted
+                            st.session_state["luu_ai_sig"] = file_sig
+                            st.rerun()
+
+            ai_d = st.session_state.get("luu_ai_data", {})
+            with st.form("form_luu_vb_di"):
+                c1, c2, c3 = st.columns([1.2, 1.1, 1.1])
+                f_so = c1.text_input("SỐ VB (*)", value=ai_d.get("so_vb", ""))
+                def_loai = ai_d.get("loai_vb", "Công văn")
+                f_loai = c2.selectbox(
+                    "LOẠI VB",
+                    LOAI_VB_OPTIONS,
+                    index=LOAI_VB_OPTIONS.index(def_loai) if def_loai in LOAI_VB_OPTIONS else 4,
+                )
+                f_ngay = c3.text_input(
+                    "NGÀY THÁNG VB (dd/mm/yyyy)",
+                    value=ai_d.get("ngay_vb", datetime.now().strftime("%d/%m/%Y")),
+                )
+
+                c4, c5 = st.columns(2)
+                f_dv_soan = c4.text_input("ĐƠN VỊ SOẠN THẢO VB", value=ai_d.get("don_vi_soan_thao", ""))
+                f_nguoi_ky = c5.text_input("NGƯỜI KÝ", value=ai_d.get("nguoi_ky", ""))
+
+                f_trich_yeu = st.text_area("TRÍCH YẾU NỘI DUNG VB (*)", value=ai_d.get("trich_yeu", ""), height=80)
+                c6, c7 = st.columns(2)
+                f_dv_nhan = c6.text_input("ĐƠN VỊ NHẬN", value=ai_d.get("don_vi_nhan", ""))
+                f_ghi_chu = c7.text_input("GHI CHÚ", value=ai_d.get("ghi_chu", ""))
+
+                if st.form_submit_button("Lưu vào Tập lưu văn bản đi", type="primary"):
+                    if not f_so.strip() or not f_trich_yeu.strip():
+                        st.warning("Vui lòng nhập đầy đủ SỐ VB và TRÍCH YẾU NỘI DUNG VB.")
+                    else:
+                        with st.spinner("Đang lưu file và ghi vào Excel trên OneDrive..."):
+                            fname_save = up_archive.name if up_archive else ""
+                            if up_archive is not None:
+                                upload_file_to_onedrive(
+                                    up_archive.getvalue(),
+                                    LUU_VB_DI_FOLDER_PATH,
+                                    fname_save,
+                                    up_archive.type or "application/pdf",
+                                )
+                            df_luu = _read_luu_vb()
+                            new_row = {
+                                "ID": str(int(time.time())),
+                                "SỐ VB": f_so.strip(),
+                                "LOẠI VB": f_loai,
+                                "ĐƠN VỊ SOẠN THẢO VB": f_dv_soan.strip(),
+                                "NGÀY THÁNG VB": f_ngay.strip(),
+                                "TRÍCH YẾU NỘI DUNG VB": f_trich_yeu.strip(),
+                                "ĐƠN VỊ NHẬN": f_dv_nhan.strip(),
+                                "NGƯỜI KÝ": f_nguoi_ky.strip(),
+                                "GHI CHÚ": f_ghi_chu.strip(),
+                                "TÊN FILE PDF": fname_save,
+                                "NGƯỜI LƯU": st.session_state.get("current_user_name", ""),
+                                "THỜI GIAN CẬP NHẬT": datetime.now().strftime("%d/%m/%Y %H:%M"),
+                            }
+                            df_luu = pd.concat([df_luu, pd.DataFrame([new_row])], ignore_index=True)
+                            if _save_luu_vb(df_luu):
+                                st.session_state["luu_ai_data"] = {}
+                                st.session_state["luu_ai_sig"] = ""
+                                st.success(f"Đã lưu văn bản {f_so.strip()} thành công.")
+
+        with tab_bc:
+            df_all = _read_luu_vb()
+            if df_all.empty:
+                st.info("Chưa có văn bản đi nào trong tập lưu.")
+            else:
+                df_all["_dt"] = pd.to_datetime(df_all["NGÀY THÁNG VB"], format="%d/%m/%Y", errors="coerce")
+                cb1, cb2, cb3 = st.columns([1.2, 1.2, 1.4])
+                mode = cb1.selectbox("Báo cáo theo:", ["Theo Ngày", "Theo Tuần", "Theo Tháng", "Theo Năm", "Tất cả"])
+                loai_filter = cb2.multiselect("Lọc loại VB:", sorted(df_all["LOẠI VB"].dropna().unique().tolist()))
+
+                df_f = df_all.copy()
+                if loai_filter:
+                    df_f = df_f[df_f["LOẠI VB"].isin(loai_filter)]
+
+                today = datetime.now().date()
+                title_export = "TẬP LƯU VĂN BẢN ĐI"
+
+                if mode == "Theo Ngày":
+                    sel_d = cb3.date_input("Chọn ngày:", value=today)
+                    df_f = df_f[df_f["_dt"].dt.date == sel_d]
+                    title_export = f"TẬP LƯU VĂN BẢN ĐI - NGÀY {sel_d.strftime('%d/%m/%Y')}"
+                elif mode == "Theo Tuần":
+                    sel_d = cb3.date_input("Chọn 1 ngày trong tuần:", value=today)
+                    iso_y, iso_w, _ = sel_d.isocalendar()
+                    df_f = df_f[
+                        (df_f["_dt"].dt.isocalendar().year == iso_y) &
+                        (df_f["_dt"].dt.isocalendar().week == iso_w)
+                    ]
+                    title_export = f"TẬP LƯU VĂN BẢN ĐI - TUẦN {iso_w}/{iso_y}"
+                elif mode == "Theo Tháng":
+                    c_m, c_y = cb3.columns(2)
+                    sel_m = c_m.selectbox("Tháng", list(range(1, 13)), index=today.month - 1)
+                    sel_y = c_y.number_input("Năm", value=today.year, min_value=2020, max_value=2035, step=1)
+                    df_f = df_f[(df_f["_dt"].dt.month == sel_m) & (df_f["_dt"].dt.year == sel_y)]
+                    title_export = f"TẬP LƯU VĂN BẢN ĐI - THÁNG {sel_m:02d}/{sel_y}"
+                elif mode == "Theo Năm":
+                    sel_y = cb3.number_input("Chọn năm:", value=today.year, min_value=2020, max_value=2035, step=1)
+                    df_f = df_f[df_f["_dt"].dt.year == sel_y]
+                    title_export = f"TẬP LƯU VĂN BẢN ĐI - NĂM {sel_y}"
+
+                st.metric("Tổng số văn bản đi trong kỳ", len(df_f))
+                show_cols = [c for c in LUU_VB_DI_COLUMNS if c not in ("ID", "THỜI GIAN CẬP NHẬT")]
+                st.dataframe(df_f[show_cols], use_container_width=True, hide_index=True)
+
+                if not df_f.empty:
+                    xlsx_bytes = _export_luu_vb_excel(df_f, title=title_export)
+                    st.download_button(
+                        label="Xuất báo cáo Excel (.xlsx)",
+                        data=xlsx_bytes,
+                        file_name=f"Bao_Cao_Luu_Van_Ban_Di_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        type="primary",
+                        key="btn_dl_bc_luu_vb_di",
+                    )
 # ##############################################################################
 # PHÂN HỆ C: SOẠN THẢO VĂN BẢN BẰNG AI (KIỂU NOTEBOOKLM - TỰ CHỐNG LỖI 503)
 # ##############################################################################
