@@ -1702,17 +1702,7 @@ Trân trọng.
                                     file_name=ref_f,
                                     key=f"dl_di_ref_{did}"
                                 )
-                        ref_f = row.get("File tài liệu giao việc", "")
-                        if ref_f:
-                            ref_bytes = download_file_from_onedrive(DRAFT_CV_DI_FOLDER_PATH, ref_f)
-                            if ref_bytes:
-                                st.download_button(
-                                    label=f"⬇️ Tải tài liệu gợi ý ({ref_f})",
-                                    data=ref_bytes,
-                                    file_name=ref_f,
-                                    key=f"dl_di_ref_{did}"
-                                )
-
+                        
                         if cur_st == "Chờ chuyên viên nhận việc":
                             if st.button("✅ Xác nhận đã nhận nhiệm vụ", type="primary", key=f"ack_di_{did}"):
                                 df_cur = read_cv_di_excel()
