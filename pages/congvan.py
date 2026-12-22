@@ -1589,10 +1589,7 @@ Trân trọng.
                                         
                                         rev_fname = row.get("File Lãnh đạo sửa trả về", "")
                                         if ld_revised_file is not None:
-                                            base_name, ext = re.sub(
-                                                r"\s*\(Edited by [^)]+\)\s*", "", ld_revised_file.name
-                                            ).rsplit(".", 1)
-                                            rev_fname = f"{base_name.strip()} (Edited by LD).{ext}"
+                                            rev_fname = ld_revised_file.name
                                             upload_file_to_onedrive(
                                                 ld_revised_file.getvalue(),
                                                 DRAFT_CV_DI_FOLDER_PATH,
@@ -1600,7 +1597,6 @@ Trân trọng.
                                                 ld_revised_file.type or "application/octet-stream"
                                             )
                                         df_cur.at[ri, "File Lãnh đạo sửa trả về"] = rev_fname
-                                        df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
                                         df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
                                         if save_cv_di_excel(df_cur):
                                             rec_emails = [e.strip() for e in row.get("Email chuyên viên", "").split(",") if "@" in e]
