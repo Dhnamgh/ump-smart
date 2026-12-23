@@ -789,6 +789,7 @@ if cv_mode == "📥 Công văn đến":
         st.rerun()
 
     # --------------------------------------------------------------------------
+    # --------------------------------------------------------------------------
     # TAB 1 (CV ĐẾN): TIẾP NHẬN CÔNG VĂN & AI TỰ ĐỘNG BÓC TÁCH
     # --------------------------------------------------------------------------
     if menu_cv == "📥 Tiếp nhận & AI đọc CV":
@@ -811,6 +812,46 @@ if cv_mode == "📥 Công văn đến":
             ai_data = st.session_state.get(file_key, {})
             if ai_data:
                 st.success("✅ AI đã đọc xong nội dung công văn! Vui lòng kiểm tra nhanh các thông tin bên dưới trước khi lưu:")
+
+            # --- KIỂM TRA TRÙNG CÔNG VĂN ĐẾN NGAY SAU KHI AI ĐỌC ---
+            def _norm_dup(v):
+                return re.sub(r"\s+", "", str(v or "")).strip().lower()
+
+            df_check_dup = read_congvan_excel()
+            dup_cv_idx = []
+            if not df_check_dup.empty and ai_data:
+                s_den_cur = _norm_dup(ai_data.get("so_den", ""))
+                s_kh_cur = _norm_dup(ai_data.get("so_ky_hieu", ""))
+
+                cond_den = (df_check_dup["Số đến"].apply(_norm_dup) == s_den_cur) if s_den_cur else False
+                cond_kh = (df_check_dup["Số ký hiệu"].apply(_norm_dup) == s_kh_cur) if s_kh_cur else False
+
+                if isinstance(cond_den, bool) and isinstance(cond_kh, bool):
+                    dup_cv_idx = []
+                elif isinstance(cond_den, bool):
+                    dup_cv_idx = df_check_dup.index[cond_kh].tolist()
+                elif isinstance(cond_kh, bool):
+                    dup_cv_idx = df_check_dup.index[cond_den].tolist()
+                else:
+                    dup_cv_idx = df_check_dup.index[cond_den | cond_kh].tolist()
+
+            dup_action = "Lưu thành bản mới"
+            if dup_cv_idx:
+                r_old = df_check_dup.loc[dup_cv_idx[0]]
+                st.warning(
+                    f"⚠️ Phát hiện công văn **đã tồn tại** trong hệ thống: "
+                    f"Số đến **{r_old.get('Số đến', '')}** | Ký hiệu **{r_old.get('Số ký hiệu', '')}** "
+                    f"| Đầu mối hiện tại: **{r_old.get('Đầu mối BGH phê duyệt', '')}**"
+                )
+                dup_action = st.radio(
+                    "Chọn cách xử lý trùng:",
+                    [
+                        "Lưu đè (cập nhật lại dòng cũ)",
+                        "Lưu thành bản mới (phiên bản khác)",
+                    ],
+                    horizontal=True,
+                    key="rad_dup_cv_den_action",
+                )
 
             with st.form("form_save_congvan", clear_on_submit=True):
                 c1, c2, c3 = st.columns(3)
@@ -869,6 +910,20 @@ if cv_mode == "📥 Công văn đến":
                             is_hcth_involved = has_hc_or_hcth(in_dau_moi) or has_hc_or_hcth(in_don_vi_phoi_hop)
                             init_status = "Chờ Lãnh đạo phòng phân công" if is_hcth_involved else "Chuyển đơn vị khác chủ trì"
 
+                            # Kiểm tra lại trùng tại thời điểm bấm Lưu (phòng trường hợp thầy sửa tay Số đến / Số ký hiệu)
+                            s_den_save = _norm_dup(in_so_den)
+                            s_kh_save = _norm_dup(in_so_ky_hieu)
+                            target_dup_idx = []
+                            if not df_cur.empty:
+                                c_den_s = (df_cur["Số đến"].apply(_norm_dup) == s_den_save) if s_den_save else False
+                                c_kh_s = (df_cur["Số ký hiệu"].apply(_norm_dup) == s_kh_save) if s_kh_save else False
+                                if not isinstance(c_den_s, bool) and not isinstance(c_kh_s, bool):
+                                    target_dup_idx = df_cur.index[c_den_s | c_kh_s].tolist()
+                                elif not isinstance(c_den_s, bool):
+                                    target_dup_idx = df_cur.index[c_den_s].tolist()
+                                elif not isinstance(c_kh_s, bool):
+                                    target_dup_idx = df_cur.index[c_kh_s].tolist()
+
                             new_record = {
                                 "ID": str(next_id),
                                 "Số đến": in_so_den.strip(),
@@ -895,10 +950,22 @@ if cv_mode == "📥 Công văn đến":
                                 "Thời gian cập nhật": datetime.now().strftime("%d/%m/%Y %H:%M")
                             }
 
-                            df_updated = pd.concat([df_cur, pd.DataFrame([new_record])], ignore_index=True)
+                            is_overwrite = bool(target_dup_idx and dup_action.startswith("Lưu đè"))
+                            if is_overwrite:
+                                ri = target_dup_idx[0]
+                                for col_k, val_k in new_record.items():
+                                    # Giữ lại ID và tiến độ phân công cũ nếu đang lưu đè
+                                    if col_k not in ("ID", "Hạn nội bộ phòng", "Lãnh đạo phân công", "Chuyên viên chủ trì", "Chuyên viên phối hợp", "Email chuyên viên", "Ghi chú tiến độ", "File sản phẩm CV", "Ý kiến duyệt của Lãnh đạo"):
+                                        df_cur.at[ri, col_k] = val_k
+                                df_updated = df_cur
+                            else:
+                                df_updated = pd.concat([df_cur, pd.DataFrame([new_record])], ignore_index=True)
+
                             if save_congvan_excel(df_updated):
                                 st.session_state.pop(file_key, None)
-                                if is_hcth_involved:
+                                if is_overwrite:
+                                    st.success(f"🔄 Đã cập nhật đè thông tin lên công văn đến số {in_so_den} (giữ nguyên ID và tiến độ cũ)!")
+                                elif is_hcth_involved:
                                     st.success(f"🎉 Đã lưu công văn đến số {in_so_den} thành công! Chuyển sang tab 'Lãnh đạo điều hành' để giao chuyên viên.")
                                 else:
                                     st.info(f"ℹ️ Đã lưu công văn đến số {in_so_den} (Đầu mối: {in_dau_moi or 'Đơn vị khác'}, không có HC/HCTH nên tạm lưu ở mục 'Tra cứu & Thống kê').")
