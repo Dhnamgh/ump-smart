@@ -437,7 +437,11 @@ def analyze_pdf_with_gemini(pdf_bytes: bytes) -> dict:
         - "P.KHCN" / "KHCN" = P.KHCN
         - "P.HTQT" / "HTQT" = P.HTQT
         - "P.ĐBCL" = P.ĐBCL
-
+        QUY TẮC XÁC ĐỊNH ĐƠN VỊ ĐẦU MỐI TRONG KHUNG DẤU "ĐẾN" (RẤT QUAN TRỌNG):
+    - Chỉ xác định "dau_moi_bgh" dựa trên vị trí nét chữ viết tay "(đầu mối)" hoặc "đầu mối" trong khung dấu đỏ "ĐẾN".
+    - Xét khoảng cách gần nhất theo CẢ CHIỀU DỌC (ngay bên dưới/bên trên) LẪN CHIỀU NGANG (bên phải/bên trái) so với từng tên đơn vị; đơn vị nào nằm GẦN SÁT cụm chữ "(đầu mối)" nhất trong khung dấu thì là đơn vị đầu mối.
+    - Chú ý trường hợp hết chỗ nên người ghi viết "(đầu mối)" ngay BÊN DƯỚI tên đơn vị ở dòng trên (ví dụ dòng 1 ghi "BGH, P. HCTH", dòng 2 ghi "P. KHTC" ở bên trái và "(đầu mối)" ở ngay dưới "P. HCTH" -> đầu mối là P. HCTH, KHÔNG phải P. KHTC).
+    - TUYỆT ĐỐI KHÔNG tự suy đoán đơn vị đầu mối dựa theo ký hiệu văn bản (như BYT-KHTC, BYT-TCCB...) hay nội dung chuyên môn bên dưới văn bản.
         Trả về JSON với ĐÚNG các trường sau:
         {
           "so_den": "Số đến trên dấu công văn đến của ĐHYD TPHCM (chỉ lấy số, ví dụ: 6013)",
@@ -445,7 +449,7 @@ def analyze_pdf_with_gemini(pdf_bytes: bytes) -> dict:
           "so_ky_hieu": "Số và ký hiệu văn bản (ví dụ: 199/GM-BCNYT)",
           "co_quan_ban_hanh": "Tên cơ quan ban hành văn bản",
           "trich_yeu": "Tóm tắt ngắn gọn trích yếu nội dung chính của công văn",
-          "dau_moi_bgh": "Đơn vị được BGH phê làm ĐẦU MỐI chính (nếu chỉ liệt kê nhiều đơn vị ngang hàng thì ghi đơn vị đứng đầu hoặc đơn vị có chú thích hành động chính, đối chiếu từ điển trên)",
+          "dau_moi_bgh": "Đơn vị được BGH phê làm ĐẦU MỐI chính — ưu tiên đơn vị nằm gần sát chữ '(đầu mối)' nhất theo cả chiều dọc và chiều ngang trong khung dấu ĐẾN; không suy đoán theo ký hiệu hay nội dung văn bản (nếu không có ghi chú đầu mối mới lấy đơn vị đứng đầu, đối chiếu từ điển trên)",
           "don_vi_phoi_hop": "Đọc TẤT CẢ các dòng viết tay ở mục 'Chuyển:' (cả dòng 1 lẫn dòng 2 bên dưới) trừ đơn vị đã ghi ở dau_moi_bgh, đối chiếu kỹ từ điển trên để không nhầm 'ĐV trực thuộc' thành 'Thuốc' và không bỏ sót 'các phòng'.",
           "phan_loai_yeu_cau": "Chọn 1 trong 4 nhóm: 'Lập Kế hoạch / Tổ chức', 'Lập Báo cáo tổng hợp', 'Ký xác nhận / Tiếp nhận tài liệu', 'Gửi đơn vị để biết / Lưu'",
           "noi_dung_can_lam": "Nêu rõ cụ thể phải làm gì theo nội dung công văn (kết hợp cả ghi chú trong ngoặc của BGH nếu có)",
