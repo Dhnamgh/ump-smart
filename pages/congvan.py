@@ -227,16 +227,16 @@ def sort_cv_di_newest_first(df_in: pd.DataFrame) -> pd.DataFrame:
 def sort_staff_priority(df_staff: pd.DataFrame):
     """
     Sắp xếp danh sách ưu tiên:
-    1. Nhóm tiếp nhận ưu tiên: Trần Thị Hà (mặc định), Nguyễn Thị Thùy Dương, Nguyễn Thị Thoan, Phan Thị Đức Hữu, Lê Phương Thùy
+    1. Nhóm tiếp nhận ưu tiên: Trần Thị Hà (mặc định), Nguyễn Thùy Dương, Nguyễn Thị Thoan, Phan Thị Đức Hữu, Lê Phương Thùy
     2. Các chuyên viên còn lại
     3. Lãnh đạo phòng (Trưởng/Phó) ở cuối danh sách
     """
     priority_patterns = [
         "trần thị hà",
-        "nguyễn thị thùy dương",
+        "nguyễn thùy dương",
         "nguyễn thị thoan",
         "phan thị đức hữu",
-        "phương thùy",
+        " lê phương thùy",
     ]
 
     all_records = df_staff.to_dict("records")
