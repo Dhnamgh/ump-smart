@@ -1832,32 +1832,59 @@ Trân trọng.
                                         file_name=ref_f,
                                         key=f"dl_di_ref_{did}"
                                     )
-                            with st.expander("🔄 Gửi đè file Lãnh đạo sửa (nếu file trước bị sai)"):
-                                replace_f = st.file_uploader(
-                                    "Chọn file đúng để thay thế:",
-                                    type=["docx", "doc", "pdf", "xlsx", "xls", "zip"],
-                                    key=f"rep_ld_f_{did}"
-                                )
-                                if st.button("💾 Cập nhật & Đè file mới", key=f"btn_rep_ld_{did}"):
-                                    if replace_f is None:
-                                        st.warning("Vui lòng chọn file mới trước khi bấm cập nhật.")
-                                    else:
-                                        with st.spinner("Đang tải file mới và cập nhật..."):
-                                            new_ld_name = replace_f.name
-                                            upload_file_to_onedrive(
-                                                replace_f.getvalue(),
-                                                DRAFT_CV_DI_FOLDER_PATH,
-                                                new_ld_name,
-                                                replace_f.type or "application/octet-stream"
-                                            )
+                            # 1. Chỉ Lãnh đạo (Admin) mới thấy chức năng gửi đè file Lãnh đạo sửa
+                            if st.session_state.get("admin_logged_in", False):
+                                with st.expander("🔄 Gửi đè file Lãnh đạo sửa (nếu file trước bị sai)"):
+                                    replace_f = st.file_uploader(
+                                        "Chọn file đúng để thay thế:",
+                                        type=["docx", "doc", "pdf", "xlsx", "xls", "zip"],
+                                        key=f"rep_ld_f_{did}"
+                                    )
+                                    if st.button("💾 Cập nhật & Đè file mới", key=f"btn_rep_ld_{did}"):
+                                        if replace_f is None:
+                                            st.warning("Vui lòng chọn file mới trước khi bấm cập nhật.")
+                                        else:
+                                            with st.spinner("Đang tải file mới và cập nhật..."):
+                                                new_ld_name = replace_f.name
+                                                upload_file_to_onedrive(
+                                                    replace_f.getvalue(),
+                                                    DRAFT_CV_DI_FOLDER_PATH,
+                                                    new_ld_name,
+                                                    replace_f.type or "application/octet-stream"
+                                                )
+                                                df_cur = read_cv_di_excel()
+                                                m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(did)].tolist()
+                                                if m_idx:
+                                                    df_cur.at[m_idx[0], "File Lãnh đạo sửa trả về"] = new_ld_name
+                                                    df_cur.at[m_idx[0], "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                                                    if save_cv_di_excel(df_cur):
+                                                        st.session_state["cv_di_staff_msg"] = f"✅ Đã gửi đè file mới: {new_ld_name}"
+                                                        st.rerun()
+
+                            # 2. Chức năng xóa có hỏi xác nhận (nhân viên chỉ xóa được khi chưa duyệt xong)
+                            is_leader_cur = st.session_state.get("admin_logged_in", False)
+                            can_del_cur = is_leader_cur or (cur_st != "Đã hoàn thành / Ban hành")
+                            if can_del_cur:
+                                confirm_key = f"confirm_del_di_{did}"
+                                if not st.session_state.get(confirm_key, False):
+                                    if st.button("🗑️ Xóa dự thảo / nhiệm vụ này", key=f"ask_del_di_{did}"):
+                                        st.session_state[confirm_key] = True
+                                        st.rerun()
+                                else:
+                                    st.warning(f"⚠️ Bạn có chắc chắn muốn xóa **'{row['Tiêu đề / Trích yếu dự thảo']}'** không?")
+                                    cd_y, cd_n = st.columns(2)
+                                    with cd_y:
+                                        if st.button("✅ Chắc chắn xóa", key=f"yes_del_di_{did}", type="primary"):
                                             df_cur = read_cv_di_excel()
-                                            m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(did)].tolist()
-                                            if m_idx:
-                                                df_cur.at[m_idx[0], "File Lãnh đạo sửa trả về"] = new_ld_name
-                                                df_cur.at[m_idx[0], "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
-                                                if save_cv_di_excel(df_cur):
-                                                    st.session_state["cv_di_staff_msg"] = f"✅ Đã gửi đè file mới: {new_ld_name}"
-                                                    st.rerun()
+                                            df_new = df_cur[df_cur["ID"].astype(str).str.strip() != str(did)].copy()
+                                            if save_cv_di_excel(df_new):
+                                                st.session_state.pop(confirm_key, None)
+                                                st.session_state["cv_di_staff_msg"] = f"🗑️ Đã xóa '{row['Tiêu đề / Trích yếu dự thảo']}'."
+                                                st.rerun()
+                                    with cd_n:
+                                        if st.button("❌ Hủy", key=f"no_del_di_{did}"):
+                                            st.session_state.pop(confirm_key, None)
+                                            st.rerun()
                             if cur_st == "Chờ chuyên viên nhận việc":
                                 if st.button("✅ Xác nhận đã nhận nhiệm vụ", type="primary", key=f"ack_di_{did}"):
                                     df_cur = read_cv_di_excel()
