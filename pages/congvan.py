@@ -928,11 +928,27 @@ if cv_mode == "📥 Công văn đến":
                         height=105
                     )
 
+                # Kiểm tra trùng trước khi bấm lưu (theo Số đến hoặc Số ký hiệu)
+                df_check_dup_den = read_congvan_excel()
+                dup_den_msgs = []
+                if not df_check_dup_den.empty:
+                    _sd_in = norm_name(in_so_den)
+                    _skh_in = norm_name(in_so_ky_hieu)
+                    if _sd_in and (df_check_dup_den["Số đến"].apply(norm_name) == _sd_in).any():
+                        dup_den_msgs.append(f"Số đến `{in_so_den.strip()}`")
+                    if _skh_in and (df_check_dup_den["Số ký hiệu"].apply(norm_name) == _skh_in).any():
+                        dup_den_msgs.append(f"Số ký hiệu `{in_so_ky_hieu.strip()}`")
+                if dup_den_msgs:
+                    st.warning(f"⚠️ **CẢNH BÁO TRÙNG:** Hệ thống đã có công văn đến trùng {' và '.join(dup_den_msgs)}! Nếu vẫn muốn lưu thêm bản mới, hãy tích chọn ô xác nhận bên dưới.")
+                confirm_dup_den = st.checkbox("Tôi xác nhận vẫn muốn lưu (bỏ qua cảnh báo trùng)", key="chk_confirm_dup_den") if dup_den_msgs else True
+
                 submitted_cv = st.form_submit_button("💾 Lưu Công văn lên hệ thống", type="primary")
 
                 if submitted_cv:
                     if not in_trich_yeu.strip():
                         st.error("Vui lòng nhập Trích yếu nội dung công văn.")
+                    elif dup_den_msgs and not confirm_dup_den:
+                        st.error("⚠️ Vui lòng kiểm tra lại công văn bị trùng hoặc tích vào ô xác nhận vẫn muốn lưu trước khi bấm Lưu!")
                     else:
                         with st.spinner("Đang lưu file PDF gốc và ghi dữ liệu lên OneDrive..."):
                             df_cur = read_congvan_excel()
@@ -1515,9 +1531,21 @@ elif cv_mode == "📤 Công văn đi (Soạn & Duyệt)":
                     key="di_in_ref"
                 )
 
+                # Kiểm tra trùng tiêu đề / trích yếu dự thảo CV đi
+                df_check_dup_di = read_cv_di_excel()
+                dup_di_ld = False
+                if not df_check_dup_di.empty and di_title.strip():
+                    _t_in = norm_name(di_title)
+                    if (df_check_dup_di["Tiêu đề / Trích yếu dự thảo"].apply(norm_name) == _t_in).any():
+                        dup_di_ld = True
+                        st.warning(f"⚠️ **CẢNH BÁO TRÙNG:** Đã tồn tại công văn đi có tiêu đề **`{di_title.strip()}`** trên hệ thống!")
+                confirm_dup_di_ld = st.checkbox("Tôi xác nhận vẫn muốn tạo nhiệm vụ trùng tiêu đề này", key="chk_confirm_dup_di_ld") if dup_di_ld else True
+
                 if st.button("🚀 Giao việc soạn thảo & Gửi Email thông báo", type="primary", key="btn_create_cv_di"):
                     if not di_title.strip() or not di_instruction.strip():
                         st.warning("⚠️ Vui lòng nhập đầy đủ Tiêu đề và Nội dung chỉ đạo soạn thảo.")
+                    elif dup_di_ld and not confirm_dup_di_ld:
+                        st.error("⚠️ Vui lòng kiểm tra lại tiêu đề bị trùng hoặc tích xác nhận vẫn muốn tạo trước khi giao việc!")
                     else:
                         with st.spinner("Đang tạo nhiệm vụ soạn thảo và gửi email thông báo..."):
                             new_id = f"CVDI_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
@@ -1762,9 +1790,21 @@ Trân trọng.
                     key="pro_di_file"
                 )
 
+                # Kiểm tra trùng tiêu đề / trích yếu khi chuyên viên chủ động trình CV đi
+                df_check_dup_pro = read_cv_di_excel()
+                dup_di_pro = False
+                if not df_check_dup_pro.empty and pro_title.strip():
+                    _pt_in = norm_name(pro_title)
+                    if (df_check_dup_pro["Tiêu đề / Trích yếu dự thảo"].apply(norm_name) == _pt_in).any():
+                        dup_di_pro = True
+                        st.warning(f"⚠️ **CẢNH BÁO TRÙNG:** Đã tồn tại công văn đi có tiêu đề **`{pro_title.strip()}`** trên hệ thống!")
+                confirm_dup_di_pro = st.checkbox("Tôi xác nhận vẫn muốn trình dự thảo trùng tiêu đề này", key="chk_confirm_dup_di_pro") if dup_di_pro else True
+
                 if st.button("📤 Gửi Lãnh đạo xét duyệt ngay", type="primary", key="btn_pro_send_ld"):
                     if not pro_title.strip() or (not pro_note.strip() and pro_file is None):
                         st.warning("⚠️ Vui lòng nhập Tiêu đề và đính kèm file dự thảo hoặc ghi nội dung trình.")
+                    elif dup_di_pro and not confirm_dup_di_pro:
+                        st.error("⚠️ Vui lòng kiểm tra lại dự thảo bị trùng hoặc tích xác nhận vẫn muốn trình!")
                     else:
                         with st.spinner("Đang tải dự thảo lên hệ thống và gửi email cho Lãnh đạo..."):
                             new_id = f"CVDI_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
