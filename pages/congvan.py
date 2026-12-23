@@ -728,6 +728,31 @@ def check_vanban_auth(require_leader=False) -> bool:
                 st.error("Mật khẩu không chính xác!")
         return False
 
+def render_delete_with_confirm(
+    unique_key: str,
+    label_item: str,
+    on_confirm_delete,
+    btn_label: str = "🗑️ Xóa",
+):
+    """Hiển thị nút xóa kèm bước hỏi xác nhận lại trước khi thực thi."""
+    state_key = f"confirm_del_{unique_key}"
+    if not st.session_state.get(state_key, False):
+        if st.button(btn_label, key=f"btn_ask_{unique_key}"):
+            st.session_state[state_key] = True
+            st.rerun()
+    else:
+        st.warning(f"⚠️ Bạn có chắc chắn muốn xóa **{label_item}** không? Hành động này không thể hoàn tác.")
+        col_y, col_n = st.columns(2)
+        with col_y:
+            if st.button("✅ Chắc chắn xóa", key=f"btn_yes_{unique_key}", type="primary"):
+                on_confirm_delete()
+                st.session_state.pop(state_key, None)
+                st.rerun()
+        with col_n:
+            if st.button("❌ Hủy", key=f"btn_no_{unique_key}"):
+                st.session_state.pop(state_key, None)
+                st.rerun()
+
 # ==============================================================================
 # 6. NẠP DỮ LIỆU & CHỌN PHÂN HỆ (MENU CON XỔ DƯỚI KHI BẤM)
 # ==============================================================================
@@ -1027,7 +1052,35 @@ if cv_mode == "📥 Công văn đến":
                                 key=f"ld_han_{cv_id}"
                             )
 
-                        if st.button("🚀 Xác nhận Phân công & Gửi Email", type="primary", key=f"btn_assign_{cv_id}"):
+                        col_btn_assign, col_btn_del = st.columns([1.4, 1])
+                        with col_btn_assign:
+                            do_assign = st.button("🚀 Xác nhận Phân công & Gửi Email", type="primary", key=f"btn_assign_{cv_id}")
+                        with col_btn_del:
+                            confirm_del_key = f"confirm_del_cvden_ld_{cv_id}"
+                            if not st.session_state.get(confirm_del_key, False):
+                                if st.button("🗑️ Xóa công văn này", key=f"ask_del_cvden_ld_{cv_id}"):
+                                    st.session_state[confirm_del_key] = True
+                                    st.rerun()
+
+                        if st.session_state.get(confirm_del_key, False):
+                            st.warning(f"⚠️ Bạn có chắc chắn muốn xóa **Công văn đến số {row['Số đến']} ({row['Số ký hiệu']})** không? Hành động này không thể hoàn tác.")
+                            cy, cn = st.columns(2)
+                            with cy:
+                                if st.button("✅ Chắc chắn xóa", key=f"yes_del_cvden_ld_{cv_id}", type="primary"):
+                                    df_cur = read_congvan_excel()
+                                    df_new = df_cur[df_cur["ID"].astype(str).str.strip() != str(cv_id)].copy()
+                                    if save_congvan_excel(df_new):
+                                        st.session_state.pop(confirm_del_key, None)
+                                        st.session_state["ld_action_banner"] = {
+                                            "title": f"🗑️ Đã xóa Công văn đến số {row['Số đến']} ({row['Số ký hiệu']})."
+                                        }
+                                        st.rerun()
+                            with cn:
+                                if st.button("❌ Hủy", key=f"no_del_cvden_ld_{cv_id}"):
+                                    st.session_state.pop(confirm_del_key, None)
+                                    st.rerun()
+
+                        if do_assign:
                             with st.spinner("Đang lưu phân công và gửi email thông báo..."):
                                 df_cur = read_congvan_excel()
                                 match_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
@@ -1832,7 +1885,6 @@ Trân trọng.
                                         file_name=ref_f,
                                         key=f"dl_di_ref_{did}"
                                     )
-                            # 1. Chỉ Lãnh đạo (Admin) mới thấy chức năng gửi đè file Lãnh đạo sửa
                             if st.session_state.get("admin_logged_in", False):
                                 with st.expander("🔄 Gửi đè file Lãnh đạo sửa (nếu file trước bị sai)"):
                                     replace_f = st.file_uploader(
@@ -1861,30 +1913,20 @@ Trân trọng.
                                                         st.session_state["cv_di_staff_msg"] = f"✅ Đã gửi đè file mới: {new_ld_name}"
                                                         st.rerun()
 
-                            # 2. Chức năng xóa có hỏi xác nhận (nhân viên chỉ xóa được khi chưa duyệt xong)
                             is_leader_cur = st.session_state.get("admin_logged_in", False)
                             can_del_cur = is_leader_cur or (cur_st != "Đã hoàn thành / Ban hành")
                             if can_del_cur:
-                                confirm_key = f"confirm_del_di_{did}"
-                                if not st.session_state.get(confirm_key, False):
-                                    if st.button("🗑️ Xóa dự thảo / nhiệm vụ này", key=f"ask_del_di_{did}"):
-                                        st.session_state[confirm_key] = True
-                                        st.rerun()
-                                else:
-                                    st.warning(f"⚠️ Bạn có chắc chắn muốn xóa **'{row['Tiêu đề / Trích yếu dự thảo']}'** không?")
-                                    cd_y, cd_n = st.columns(2)
-                                    with cd_y:
-                                        if st.button("✅ Chắc chắn xóa", key=f"yes_del_di_{did}", type="primary"):
-                                            df_cur = read_cv_di_excel()
-                                            df_new = df_cur[df_cur["ID"].astype(str).str.strip() != str(did)].copy()
-                                            if save_cv_di_excel(df_new):
-                                                st.session_state.pop(confirm_key, None)
-                                                st.session_state["cv_di_staff_msg"] = f"🗑️ Đã xóa '{row['Tiêu đề / Trích yếu dự thảo']}'."
-                                                st.rerun()
-                                    with cd_n:
-                                        if st.button("❌ Hủy", key=f"no_del_di_{did}"):
-                                            st.session_state.pop(confirm_key, None)
-                                            st.rerun()
+                                def _do_del_di(_id=did, _title=row["Tiêu đề / Trích yếu dự thảo"]):
+                                    df_cur = read_cv_di_excel()
+                                    df_new = df_cur[df_cur["ID"].astype(str).str.strip() != str(_id)].copy()
+                                    if save_cv_di_excel(df_new):
+                                        st.session_state["cv_di_staff_msg"] = f"🗑️ Đã xóa '{_title}'."
+                                render_delete_with_confirm(
+                                    unique_key=f"cvdi_{did}",
+                                    label_item=f"Công văn đi '{row['Tiêu đề / Trích yếu dự thảo']}'",
+                                    on_confirm_delete=_do_del_di,
+                                    btn_label="🗑️ Xóa dự thảo / nhiệm vụ này",
+                                )
                             if cur_st == "Chờ chuyên viên nhận việc":
                                 if st.button("✅ Xác nhận đã nhận nhiệm vụ", type="primary", key=f"ack_di_{did}"):
                                     df_cur = read_cv_di_excel()
