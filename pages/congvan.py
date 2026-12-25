@@ -307,7 +307,7 @@ def load_staff_directory():
         st.error(f"Lỗi đọc danh sách nhân sự từ OneDrive: {e}")
     return pd.DataFrame(columns=["STT", "Họ và tên", "Chức vụ / Vai trò", "Email (@ump.edu.vn)", "Nhóm phân công công văn", "Ghi chú"])
 @st.cache_data(ttl=60, show_spinner=False)
-def read_excel_onedrive(file_path: str, required_cols: list, save_fn) -> pd.DataFrame:
+def read_excel_onedrive(file_path: str, required_cols: list, _save_fn) -> pd.DataFrame:
     try:
         token = get_azure_token()
         url = get_drive_url(file_path)
@@ -323,7 +323,7 @@ def read_excel_onedrive(file_path: str, required_cols: list, save_fn) -> pd.Data
             return df
         elif res.status_code == 404:
             df_empty = pd.DataFrame(columns=required_cols)
-            save_fn(df_empty)
+            _save_fn(df_empty)
             return df_empty
         else:
             st.error(f"Lỗi đọc dữ liệu ({res.status_code}): {res.text}")
