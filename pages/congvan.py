@@ -1011,9 +1011,15 @@ if cv_mode == "📥 Công văn đến":
                 st.info("📋 **Tin nhắn mẫu để Lãnh đạo copy dán ngay vào nhóm Zalo Phòng HCTH:**")
                 st.code(b_info["zalo_msg"], language="text")
 
-        sub_ld_1, sub_ld_2 = st.tabs([
+        assigned_not_done_df = df_cv[
+            (df_cv["Chuyên viên chủ trì"] != "") &
+            (df_cv["Trạng thái xử lý"] != "Đã hoàn thành")
+        ].copy() if not df_cv.empty else pd.DataFrame()
+
+        sub_ld_1, sub_ld_2, sub_ld_3 = st.tabs([
             f"📌 Phân công công văn mới ({num_wait_assign})",
-            f"✅ Duyệt báo cáo & sản phẩm CV nộp ({num_wait_approve})"
+            f"✅ Duyệt báo cáo & sản phẩm CV nộp ({num_wait_approve})",
+            f"🔄 Phân công lại / Thu hồi ({len(assigned_not_done_df)})"
         ])
 
         with sub_ld_1:
@@ -1246,7 +1252,43 @@ Trân trọng.
                                                 "zalo_msg": zalo_msg
                                             }
                                             st.rerun()
-
+        with sub_ld_3:
+            st.markdown('<div class="table-title">🔄 Thu hồi & Phân công lại các công văn đã giao (chưa hoàn thành)</div>', unsafe_allow_html=True)
+            if assigned_not_done_df.empty:
+                st.info("Hiện không có công văn nào đang xử lý cần thu hồi / phân công lại.")
+            else:
+                for idx, row in assigned_not_done_df.iterrows():
+                    cv_id = row["ID"]
+                    with st.container(border=True):
+                        c_r1, c_r2 = st.columns([2.2, 1.3])
+                        with c_r1:
+                            st.markdown(f"**📄 Số đến `{row['Số đến']}`** | `{row['Số ký hiệu']}` — *{row['Cơ quan ban hành']}*")
+                            st.write(f"**Trích yếu:** {row['Trích yếu nội dung']}")
+                            st.caption(
+                                f"Đang giao cho: **{row['Chuyên viên chủ trì']}**"
+                                + (f" | Phối hợp: {row['Chuyên viên phối hợp']}" if row.get("Chuyên viên phối hợp") else "")
+                                + f" | Trạng thái: `{row['Trạng thái xử lý']}`"
+                            )
+                        with c_r2:
+                            with st.popover("↩️ Thu hồi về Chờ phân công", use_container_width=True):
+                                st.warning(f"Thu hồi **Số đến {row['Số đến']}** khỏi **{row['Chuyên viên chủ trì']}** để phân công lại?")
+                                if st.button("✅ Xác nhận thu hồi", key=f"btn_unassign_{cv_id}", type="primary", use_container_width=True):
+                                    with st.spinner("Đang thu hồi..."):
+                                        df_cur = read_congvan_excel()
+                                        m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
+                                        if m_idx:
+                                            ri = m_idx[0]
+                                            df_cur.at[ri, "Chuyên viên chủ trì"] = ""
+                                            df_cur.at[ri, "Chuyên viên phối hợp"] = ""
+                                            df_cur.at[ri, "Email chuyên viên"] = ""
+                                            df_cur.at[ri, "Hạn nội bộ phòng"] = ""
+                                            df_cur.at[ri, "Trạng thái xử lý"] = "Chờ Lãnh đạo phòng phân công"
+                                            df_cur.at[ri, "Thời gian cập nhật"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                                            if save_congvan_excel(df_cur):
+                                                st.session_state["ld_action_banner"] = {
+                                                    "title": f"↩️ Đã thu hồi công văn số {row['Số đến']} về tab 'Phân công công văn mới'!"
+                                                }
+                                                st.rerun()
     elif menu_cv.startswith("Tiến độ & Báo cáo CV"):
         if not check_vanban_auth(require_leader=False):
             st.stop()
