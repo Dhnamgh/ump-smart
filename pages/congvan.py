@@ -306,7 +306,7 @@ def load_staff_directory():
     except Exception as e:
         st.error(f"Lỗi đọc danh sách nhân sự từ OneDrive: {e}")
     return pd.DataFrame(columns=["STT", "Họ và tên", "Chức vụ / Vai trò", "Email (@ump.edu.vn)", "Nhóm phân công công văn", "Ghi chú"])
-
+@st.cache_data(ttl=60, show_spinner=False)
 def read_excel_onedrive(file_path: str, required_cols: list, save_fn) -> pd.DataFrame:
     try:
         token = get_azure_token()
@@ -345,7 +345,7 @@ def save_excel_onedrive(df: pd.DataFrame, file_path: str) -> bool:
         }
         res = requests.put(url, headers=headers, data=output.getvalue())
         if res.status_code in [200, 201]:
-           
+            read_excel_onedrive.clear()
             return True
         elif res.status_code == 423:
             st.error("⚠️ File Excel đang mở trên trình duyệt/máy tính nên bị khóa! Hãy đóng tab Excel rồi thử lại.")
@@ -1047,14 +1047,18 @@ if cv_mode == "📥 Công văn đến":
                         with top_c2:
                             pdf_name = row.get("Tên file PDF", "")
                             if pdf_name:
-                                pdf_data = download_file_from_onedrive(PDF_FOLDER_PATH, pdf_name)
-                                if pdf_data:
+                                if st.button("📥 Lấy file PDF gốc", key=f"prep_dl_ld_{cv_id}"):
+                                    pdf_data = download_file_from_onedrive(PDF_FOLDER_PATH, pdf_name)
+                                    if pdf_data:
+                                        st.session_state[f"pdf_ready_{cv_id}"] = pdf_data
+                                if f"pdf_ready_{cv_id}" in st.session_state:
                                     st.download_button(
                                         "⬇️ Tải PDF gốc",
-                                        data=pdf_data,
+                                        data=st.session_state[f"pdf_ready_{cv_id}"],
                                         file_name=pdf_name,
                                         mime="application/pdf",
-                                        key=f"dl_ld_{cv_id}"
+                                        key=f"dl_ld_{cv_id}",
+                                        type="primary",
                                     )
 
                         st.markdown("---")
