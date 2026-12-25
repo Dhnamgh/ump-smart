@@ -345,7 +345,7 @@ def save_excel_onedrive(df: pd.DataFrame, file_path: str) -> bool:
         }
         res = requests.put(url, headers=headers, data=output.getvalue())
         if res.status_code in [200, 201]:
-            st.cache_data.clear()
+           
             return True
         elif res.status_code == 423:
             st.error("⚠️ File Excel đang mở trên trình duyệt/máy tính nên bị khóa! Hãy đóng tab Excel rồi thử lại.")
@@ -382,7 +382,7 @@ def upload_file_to_onedrive(file_bytes: bytes, folder_path: str, stored_filename
     except Exception as e:
         st.error(f"Lỗi tải file lên OneDrive: {e}")
         return False
-
+@st.cache_data(ttl=300, show_spinner=False)
 def download_file_from_onedrive(folder_path: str, stored_filename: str) -> bytes:
     if not stored_filename:
         return b""
