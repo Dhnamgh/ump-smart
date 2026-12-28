@@ -1616,7 +1616,7 @@ elif cv_mode == "📤 Công văn đi (Soạn & Duyệt)":
 
         sub_di_1, sub_di_2 = st.tabs([
             "➕ Giao việc soạn thảo CV đi mới",
-            f"✅ Xét duyệt dự thảo & Trả chỉ đạo ({num_di_wait_approve})"
+            f"✅ Xét duyệt dự thảo & Trả chỉ đạo ({num_di_wait_approve})",
             "📢 Gửi thông báo / Mời họp nội bộ"
         ])
 
