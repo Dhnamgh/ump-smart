@@ -1508,7 +1508,89 @@ Trân trọng.
                 file_name=f"Theo_doi_cong_van_den_PHCTH_{datetime.now().strftime('%Y%m%d')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
+            st.markdown("---")
+            show_done_den = st.checkbox(
+                "✅ Hiển thị danh sách thẻ Công văn đã duyệt / đã hoàn thành (kèm nút tải file)",
+                value=True,
+                key="chk_show_done_den"
+            )
+            if show_done_den:
+                done_den_df = df_disp[df_disp["Trạng thái xử lý"] == "Đã hoàn thành"].copy()
+                if done_den_df.empty:
+                    st.info("Chưa có công văn đến nào ở trạng thái 'Đã hoàn thành' trong kết quả lọc hiện tại.")
+                else:
+                    st.caption(f"Tìm thấy **{len(done_den_df)}** công văn đến đã hoàn thành:")
+                    is_ld_den = st.session_state.get("admin_logged_in", False)
+                    for _, row in done_den_df.iterrows():
+                        cv_id = row["ID"]
+                        with st.container(border=True):
+                            c_d1, c_d2 = st.columns([2.3, 1.4])
+                            with c_d1:
+                                st.markdown(f"**📄 Số đến `{row['Số đến']}`** | `{row['Số ký hiệu']}` — *{row['Cơ quan ban hành']}*")
+                                st.write(f"**Trích yếu:** {row['Trích yếu nội dung']}")
+                                st.caption(
+                                    f"Chủ trì: **{row.get('Chuyên viên chủ trì', '')}** | "
+                                    f"Lãnh đạo duyệt: **{row.get('Lãnh đạo phân công', '')}** | "
+                                    f"Cập nhật: `{row.get('Thời gian cập nhật', '')}`"
+                                )
+                                if row.get("Ý kiến duyệt của Lãnh đạo"):
+                                    st.success(f"✅ **Ý kiến duyệt:** {row['Ý kiến duyệt của Lãnh đạo']}")
+                            with c_d2:
+                                pdf_name = row.get("Tên file PDF", "")
+                                if pdf_name:
+                                    if st.button("📥 Lấy PDF gốc", key=f"prep_done_pdf_{cv_id}", use_container_width=True):
+                                        pb = download_file_from_onedrive(PDF_FOLDER_PATH, pdf_name)
+                                        if pb:
+                                            st.session_state[f"done_pdf_{cv_id}"] = pb
+                                    if f"done_pdf_{cv_id}" in st.session_state:
+                                        st.download_button(
+                                            "⬇️ Tải PDF gốc",
+                                            data=st.session_state[f"done_pdf_{cv_id}"],
+                                            file_name=pdf_name,
+                                            mime="application/pdf",
+                                            key=f"dl_done_pdf_{cv_id}",
+                                            use_container_width=True,
+                                        )
 
+                                prod_name = row.get("File sản phẩm CV", "")
+                                if prod_name:
+                                    if st.button("📥 Lấy file sản phẩm", key=f"prep_done_prod_{cv_id}", use_container_width=True):
+                                        prb = download_file_from_onedrive(PRODUCT_FOLDER_PATH, prod_name)
+                                        if prb:
+                                            st.session_state[f"done_prod_{cv_id}"] = prb
+                                    if f"done_prod_{cv_id}" in st.session_state:
+                                        st.download_button(
+                                            "⬇️ Tải file sản phẩm",
+                                            data=st.session_state[f"done_prod_{cv_id}"],
+                                            file_name=prod_name,
+                                            key=f"dl_done_prod_{cv_id}",
+                                            type="primary",
+                                            use_container_width=True,
+                                        )
+
+                                if is_ld_den:
+                                    with st.popover("↩️ Thu hồi duyệt / Yêu cầu sửa lại", use_container_width=True):
+                                        fix_note = st.text_area(
+                                            "Lý do thu hồi / nội dung cần sửa:",
+                                            key=f"fix_den_note_{cv_id}",
+                                            height=80,
+                                        )
+                                        if st.button("✅ Xác nhận thu hồi", key=f"btn_fix_den_{cv_id}", type="primary", use_container_width=True):
+                                            if not fix_note.strip():
+                                                st.warning("Vui lòng nhập lý do cần sửa.")
+                                            else:
+                                                df_cur = read_congvan_excel()
+                                                m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(cv_id)].tolist()
+                                                if m_idx:
+                                                    ri = m_idx[0]
+                                                    stamp = datetime.now().strftime("%d/%m/%Y %H:%M")
+                                                    old_cmt = clean_text(df_cur.at[ri, "Ý kiến duyệt của Lãnh đạo"])
+                                                    df_cur.at[ri, "Trạng thái xử lý"] = "Yêu cầu chỉnh sửa lại"
+                                                    df_cur.at[ri, "Ý kiến duyệt của Lãnh đạo"] = f"[Thu hồi duyệt {stamp}] {fix_note.strip()}" + (f"\n---\n{old_cmt}" if old_cmt else "")
+                                                    df_cur.at[ri, "Thời gian cập nhật"] = stamp
+                                                    if save_congvan_excel(df_cur):
+                                                        st.success(f"Đã thu hồi duyệt CV số {row['Số đến']}!")
+                                                        st.rerun()
 # ##############################################################################
 # PHÂN HỆ B: CÔNG VĂN ĐI (LÃNH ĐẠO GIAO VIỆC -> CHUYÊN VIÊN SOẠN -> DUYỆT TRẢ VỀ)
 # ##############################################################################
@@ -2428,7 +2510,89 @@ Trân trọng.
                 file_name=f"Theo_doi_cong_van_di_PHCTH_{datetime.now().strftime('%Y%m%d')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
+            st.markdown("---")
+            show_done_di = st.checkbox(
+                "✅ Hiển thị danh sách thẻ Công văn đi đã duyệt / đã ban hành (kèm nút tải file)",
+                value=True,
+                key="chk_show_done_di"
+            )
+            if show_done_di:
+                done_di_df = view_di[view_di["Trạng thái xử lý"] == "Đã hoàn thành / Ban hành"].copy()
+                if done_di_df.empty:
+                    st.info("Chưa có công văn đi nào ở trạng thái 'Đã hoàn thành / Ban hành' trong kết quả lọc hiện tại.")
+                else:
+                    st.caption(f"Tìm thấy **{len(done_di_df)}** công văn đi đã hoàn thành / ban hành:")
+                    is_ld_di = st.session_state.get("admin_logged_in", False)
+                    for _, row in done_di_df.iterrows():
+                        did = row["ID"]
+                        with st.container(border=True):
+                            c_i1, c_i2 = st.columns([2.3, 1.4])
+                            with c_i1:
+                                st.markdown(f"**📄 [{row['Loại văn bản']}] {row['Tiêu đề / Trích yếu dự thảo']}**")
+                                st.caption(
+                                    f"Chủ trì: **{row.get('Chuyên viên chủ trì', '')}** | "
+                                    f"Lãnh đạo duyệt: **{row.get('Lãnh đạo giao việc', '')}** | "
+                                    f"Cập nhật: `{row.get('Thời gian cập nhật', '')}`"
+                                )
+                                if row.get("Ý kiến chỉ đạo của Lãnh đạo"):
+                                    st.success(f"✅ **Ý kiến Lãnh đạo:** {row['Ý kiến chỉ đạo của Lãnh đạo']}")
+                            with c_i2:
+                                draft_f = row.get("File dự thảo nộp", "")
+                                if draft_f:
+                                    if st.button("📥 Lấy file dự thảo đã nộp", key=f"prep_done_di_dr_{did}", use_container_width=True):
+                                        db = download_file_from_onedrive(DRAFT_CV_DI_FOLDER_PATH, draft_f)
+                                        if db:
+                                            st.session_state[f"done_di_dr_{did}"] = db
+                                    if f"done_di_dr_{did}" in st.session_state:
+                                        st.download_button(
+                                            "⬇️ Tải file dự thảo",
+                                            data=st.session_state[f"done_di_dr_{did}"],
+                                            file_name=draft_f,
+                                            key=f"dl_done_di_dr_{did}",
+                                            use_container_width=True,
+                                        )
 
+                                rev_f = row.get("File Lãnh đạo sửa trả về", "")
+                                if rev_f:
+                                    if st.button("📥 Lấy file Lãnh đạo sửa", key=f"prep_done_di_rev_{did}", use_container_width=True):
+                                        rb = download_file_from_onedrive(DRAFT_CV_DI_FOLDER_PATH, rev_f)
+                                        if rb:
+                                            st.session_state[f"done_di_rev_{did}"] = rb
+                                    if f"done_di_rev_{did}" in st.session_state:
+                                        st.download_button(
+                                            "⬇️ Tải file Lãnh đạo sửa",
+                                            data=st.session_state[f"done_di_rev_{did}"],
+                                            file_name=rev_f,
+                                            key=f"dl_done_di_rev_{did}",
+                                            type="primary",
+                                            use_container_width=True,
+                                        )
+
+                                if is_ld_di:
+                                    with st.popover("↩️ Thu hồi duyệt / Yêu cầu sửa lại", use_container_width=True):
+                                        fix_di_note = st.text_area(
+                                            "Lý do thu hồi / nội dung cần sửa:",
+                                            key=f"fix_di_note_{did}",
+                                            height=80,
+                                        )
+                                        if st.button("✅ Xác nhận thu hồi", key=f"btn_fix_di_{did}", type="primary", use_container_width=True):
+                                            if not fix_di_note.strip():
+                                                st.warning("Vui lòng nhập lý do cần sửa.")
+                                            else:
+                                                df_cur = read_cv_di_excel()
+                                                m_idx = df_cur.index[df_cur["ID"].astype(str).str.strip() == str(did)].tolist()
+                                                if m_idx:
+                                                    ri = m_idx[0]
+                                                    stamp = datetime.now().strftime("%d/%m/%Y %H:%M")
+                                                    old_cmt = clean_text(df_cur.at[ri, "Ý kiến chỉ đạo của Lãnh đạo"])
+                                                    df_cur.at[ri, "Trạng thái xử lý"] = "Yêu cầu chỉnh sửa / làm lại"
+                                                    df_cur.at[ri, "Hướng xử lý tiếp theo"] = "🔄 Thu hồi duyệt - Yêu cầu chỉnh sửa lại"
+                                                    df_cur.at[ri, "Ý kiến chỉ đạo của Lãnh đạo"] = f"[Thu hồi duyệt {stamp}] {fix_di_note.strip()}" + (f"\n---\n{old_cmt}" if old_cmt else "")
+                                                    df_cur.at[ri, "Thời gian cập nhật"] = stamp
+                                                    if save_cv_di_excel(df_cur):
+                                                        st.success(f"Đã thu hồi duyệt '{row['Tiêu đề / Trích yếu dự thảo']}'!")
+                                                        st.rerun()
+            
     elif menu_cv_di == lbl_di_4:
         if not check_vanban_auth(require_leader=False):
             st.stop()
