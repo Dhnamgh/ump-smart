@@ -1646,12 +1646,28 @@ elif cv_mode == "📤 Công văn đi (Soạn & Duyệt)":
                     key="di_in_instr"
                 )
 
-                sc1, sc2 = st.columns(2)
-                with sc1:
-                    di_main_staff = st.selectbox("Chuyên viên chủ trì soạn thảo (*):", uploader_names, key="di_in_main")
-                with sc2:
-                    other_staffs = [s for s in uploader_names if s != di_main_staff]
-                    di_coop_staffs = st.multiselect("Chuyên viên phối hợp (nếu có):", other_staffs, key="di_in_coop")
+                send_all_room = st.checkbox(
+                    "📢 Gửi toàn phòng (tự chọn tất cả, bấm × để bỏ bớt)",
+                    key="di_send_all_room"
+                )
+
+                if send_all_room:
+                    di_custom_recipients = st.multiselect(
+                        "👥 Danh sách người nhận:",
+                        options=uploader_names,
+                        default=list(uploader_names),
+                        key="di_rec_all"
+                    )
+                    di_main_staff = di_custom_recipients[0] if di_custom_recipients else uploader_names[0]
+                    di_coop_staffs = di_custom_recipients[1:] if len(di_custom_recipients) > 1 else []
+                else:
+                    sc1, sc2 = st.columns(2)
+                    with sc1:
+                        di_main_staff = st.selectbox("Chuyên viên chủ trì soạn thảo (*):", uploader_names, key="di_in_main")
+                    with sc2:
+                        other_staffs = [s for s in uploader_names if s != di_main_staff]
+                        di_coop_staffs = st.multiselect("Chuyên viên phối hợp (nếu có):", other_staffs, key="di_in_coop")
+                    di_custom_recipients = [di_main_staff] + di_coop_staffs
 
                 di_ref_file = st.file_uploader(
                     "Đính kèm tài liệu mẫu / đề cương gợi ý (nếu có):",
@@ -1688,10 +1704,15 @@ elif cv_mode == "📤 Công văn đi (Soạn & Duyệt)":
                                 )
 
                             deadline_str = di_deadline.strftime("%d/%m/%Y") if di_deadline else ""
-                            main_email = staff_email_map.get(di_main_staff, "")
-                            coop_emails = [staff_email_map.get(s, "") for s in di_coop_staffs if staff_email_map.get(s, "")]
-                            all_emails = [e for e in ([main_email] + coop_emails) if e and "@" in e]
-                            coop_str = ", ".join(di_coop_staffs)
+                            all_emails = sorted(list({
+                                staff_email_map.get(s, "").strip()
+                                for s in di_custom_recipients
+                                if staff_email_map.get(s, "") and "@" in staff_email_map.get(s, "")
+                            }))
+                            if send_all_room and len(di_custom_recipients) == len(uploader_names):
+                                coop_str = "Toàn thể nhân viên P.HCTH"
+                            else:
+                                coop_str = ", ".join(di_coop_staffs)
 
                             new_row = {
                                 "ID": new_id,
