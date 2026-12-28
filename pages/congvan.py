@@ -1614,7 +1614,7 @@ elif cv_mode == "📤 Công văn đi (Soạn & Duyệt)":
                 st.info("📋 **Tin nhắn mẫu để Lãnh đạo copy dán ngay vào nhóm Zalo Phòng HCTH:**")
                 st.code(b_di["zalo_msg"], language="text")
 
-        sub_di_1, sub_di_2 = st.tabs([
+        sub_di_1, sub_di_2, sub_di_3 = st.tabs([
             "➕ Giao việc soạn thảo CV đi mới",
             f"✅ Xét duyệt dự thảo & Trả chỉ đạo ({num_di_wait_approve})",
             "📢 Gửi thông báo / Mời họp nội bộ"
