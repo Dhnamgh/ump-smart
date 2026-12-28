@@ -1617,6 +1617,7 @@ elif cv_mode == "📤 Công văn đi (Soạn & Duyệt)":
         sub_di_1, sub_di_2 = st.tabs([
             "➕ Giao việc soạn thảo CV đi mới",
             f"✅ Xét duyệt dự thảo & Trả chỉ đạo ({num_di_wait_approve})"
+            "📢 Gửi thông báo / Mời họp nội bộ"
         ])
 
         with sub_di_1:
@@ -1889,7 +1890,91 @@ Trân trọng.
                                                 "zalo_msg": zalo_msg
                                             }
                                             st.rerun()
+        with sub_di_3:
+            st.subheader("📢 Gửi thông báo / Mời họp nội bộ")
+            st.caption("Dùng để gửi thông báo hoặc giấy mời họp trực tiếp tới toàn phòng hoặc một nhóm nhân sự — không tạo yêu cầu soạn thảo dự thảo.")
 
+            # Lọc danh sách nhân sự sạch (có email hợp lệ)
+            tb_names = [
+                n for n in uploader_names
+                if n and staff_email_map.get(n, "") and "@" in staff_email_map.get(n, "")
+            ]
+
+            tb_title = st.text_input(
+                "Tiêu đề thông báo / cuộc họp (*):",
+                placeholder="VD: Mời họp rà soát CSVC phục vụ Hội nghị Đào tạo ngày 30/12",
+                key="tb_in_title"
+            )
+            tb_content = st.text_area(
+                "Nội dung chi tiết (thời gian, địa điểm, nội dung cần chuẩn bị) (*):",
+                height=130,
+                placeholder="Kính mời Quý Thầy/Cô và Anh/Chị tham dự cuộc họp...",
+                key="tb_in_content"
+            )
+
+            tb_mode = st.radio(
+                "Nhóm người nhận mặc định:",
+                ["📢 Toàn phòng (tất cả P.HCTH)", "🏢 Khối Văn phòng (cột Ghi chú = 'Văn phòng')"],
+                horizontal=True,
+                key="tb_in_mode"
+            )
+
+            if "Khối Văn phòng" in tb_mode:
+                tb_default_names = []
+                for _, r_st in df_staff.iterrows():
+                    note_txt = clean_text(r_st.get("Ghi chú", "")).lower()
+                    if "văn phòng" in note_txt:
+                        nm = clean_text(r_st.get("Họ và tên", ""))
+                        if nm in tb_names:
+                            tb_default_names.append(nm)
+                tb_key_suffix = "vp"
+            else:
+                tb_default_names = list(tb_names)
+                tb_key_suffix = "all"
+
+            tb_recipients = st.multiselect(
+                "👥 Danh sách người nhận (có thể thêm hoặc bấm × để bỏ bớt):",
+                options=tb_names,
+                default=tb_default_names,
+                key=f"tb_rec_{tb_key_suffix}"
+            )
+
+            if st.button("📧 Gửi Email thông báo / mời họp", type="primary", key="btn_send_tb"):
+                if not tb_title.strip() or not tb_content.strip():
+                    st.warning("Vui lòng nhập đầy đủ **Tiêu đề** và **Nội dung chi tiết**.")
+                elif not tb_recipients:
+                    st.warning("Vui lòng chọn ít nhất 1 người nhận.")
+                else:
+                    tb_emails = sorted(list({
+                        staff_email_map.get(s, "").strip()
+                        for s in tb_recipients
+                        if staff_email_map.get(s, "") and "@" in staff_email_map.get(s, "")
+                    }))
+                    if not tb_emails:
+                        st.error("Không tìm thấy địa chỉ email hợp lệ cho danh sách đã chọn.")
+                    else:
+                        subj_tb = f"[P.HCTH] {tb_title.strip()}"
+                        body_tb = (
+                            f"{tb_content.strip()}\n\n"
+                            f"---\n"
+                            f"Người gửi: {st.session_state.get('admin_name', 'Lãnh đạo P.HCTH')}\n"
+                            f"Thời gian gửi: {datetime.now().strftime('%d/%m/%Y %H:%M')}\n"
+                            f"Trân trọng."
+                        )
+                        with st.spinner(f"Đang gửi email tới {len(tb_emails)} người..."):
+                            ok_tb, msg_tb = send_system_email(tb_emails, subj_tb, body_tb)
+                        if ok_tb:
+                            st.success(f"✅ Đã gửi email thông báo tới **{len(tb_emails)}** người nhận!")
+                        else:
+                            st.warning(f"⚠️ Không gửi được email tự động ({msg_tb}) — thầy có thể copy tin nhắn mẫu Zalo bên dưới.")
+
+                        st.markdown("**💬 Tin nhắn mẫu Zalo (copy dán vào nhóm):**")
+                        zalo_msg = (
+                            f"📢 {tb_title.strip().upper()}\n"
+                            f"{tb_content.strip()}\n"
+                            f"👥 Thành phần: " + ("Toàn thể P.HCTH" if len(tb_recipients) == len(tb_names) else ", ".join(tb_recipients))
+                        )
+                        st.code(zalo_msg, language=None)
     elif menu_cv_di.startswith("✍️ Chuyên viên soạn & Trình"):
         if not check_vanban_auth(require_leader=False):
             st.stop()
