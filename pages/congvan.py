@@ -410,10 +410,10 @@ def analyze_pdf_with_gemini(pdf_bytes: bytes) -> dict:
         contents = []
         max_pages = min(len(doc), 4)
         for i in range(max_pages):
-            dpi_val = 250 if i == 0 else 150
-            pix = doc[i].get_pixmap(dpi=dpi_val)
-            img_bytes = pix.tobytes("png")
-            contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/png"))
+            dpi_val = 150 if i == 0 else 120
+        pix = doc[i].get_pixmap(dpi=dpi_val)
+        img_bytes = pix.tobytes("jpeg", jpg_quality=80)
+        contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"))
 
         prompt = """
         Bạn là trợ lý hành chính chuyên nghiệp tại Trường Đại học Y Dược TPHCM (UMP). Hãy đọc kỹ các trang ảnh của công văn đến này (đặc biệt là dấu công văn đến màu đỏ và phần chữ viết tay bút phê màu xanh của Ban Giám hiệu ở mục 'Chuyển:') và trích xuất chính xác thành JSON.
