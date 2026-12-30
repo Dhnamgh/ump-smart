@@ -410,14 +410,14 @@ def analyze_pdf_with_gemini(pdf_bytes: bytes) -> dict:
         contents = []
         max_pages = min(len(doc), 4)
         for i in range(max_pages):
-            dpi_val = 150 if i == 0 else 120
+            dpi_val = 200 if i == 0 else 120
         pix = doc[i].get_pixmap(dpi=dpi_val)
-        img_bytes = pix.tobytes("jpeg", jpg_quality=80)
+        img_bytes = pix.tobytes("jpeg", jpg_quality=88)
         contents.append(types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"))
 
         prompt = """
         Bạn là trợ lý hành chính chuyên nghiệp tại Trường Đại học Y Dược TPHCM (UMP). Hãy đọc kỹ các trang ảnh của công văn đến này (đặc biệt là dấu công văn đến màu đỏ và phần chữ viết tay bút phê màu xanh của Ban Giám hiệu ở mục 'Chuyển:') và trích xuất chính xác thành JSON.
-
+        LƯU Ý: Số đến, Ngày đến, Số ký hiệu, Cơ quan ban hành, Trích yếu, Hạn hoàn thành và Bút phê BGH BẮT BUỘC lấy từ TRANG 1 (không lấy tiêu đề phụ lục "Danh sách đơn vị nhận công văn" ở trang sau làm trích yếu).
         TỪ ĐIỂN VIẾT TẮT BÚT PHÊ VIẾT TAY CỦA BGH ĐHYD TPHCM (BẮT BUỘC ĐỐI CHIẾU KHI ĐỌC CHỮ VIẾT TAY):
         - "ĐU" (nét chữ Đ viết thảo dễ nhầm thành A -> TUYỆT ĐỐI không đọc là AU) = Đảng ủy
         - "BGH" = Ban Giám hiệu
