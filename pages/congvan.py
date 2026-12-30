@@ -875,7 +875,12 @@ if cv_mode == "📥 Công văn đến":
         st.markdown('<div class="table-title">📥 Tải lên Công văn đến (PDF) — AI tự động nhận diện bút phê BGH & hạn xử lý</div>', unsafe_allow_html=True)
 
         uploaded_pdf = st.file_uploader("Chọn file PDF công văn đến (đã có dấu đến và bút phê BGH):", type=["pdf"])
-
+        att_files = st.file_uploader(
+            "📎 File gửi kèm / Phụ lục (tùy chọn — hỗ trợ .zip, .rar, .pdf, .docx, .xlsx...):",
+            type=["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "rar", "7z", "jpg", "jpeg", "png"],
+            accept_multiple_files=True,
+            key="cv_den_attachments"
+        )
         if uploaded_pdf is not None:
             file_bytes = uploaded_pdf.getvalue()
             file_key = f"ai_parsed_{uploaded_pdf.name}_{len(file_bytes)}"
@@ -958,7 +963,16 @@ if cv_mode == "📥 Công văn đến":
                             safe_so_den = re.sub(r"[^a-zA-Z0-9_-]", "", in_so_den) or str(next_id)
                             stored_pdf_name = f"CV_{safe_so_den}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
                             upload_file_to_onedrive(file_bytes, PDF_FOLDER_PATH, stored_pdf_name, "application/pdf")
-
+                            stored_att_names = []
+                            if att_files:
+                                ts_att = datetime.now().strftime('%Y%m%d_%H%M%S')
+                                for idx, f_att in enumerate(att_files, 1):
+                                    safe_att_name = re.sub(r"[^a-zA-Z0-9._-]", "_", f_att.name)
+                                    stored_att_name = f"CV_{safe_so_den}_DK{idx}_{ts_att}_{safe_att_name}"
+                                    att_mime = f_att.type or "application/octet-stream"
+                                    upload_file_to_onedrive(f_att.getvalue(), PDF_FOLDER_PATH, stored_att_name, att_mime)
+                                    stored_att_names.append(stored_att_name)
+                            stored_att_str = " || ".join(stored_att_names)
                             is_hcth_involved = has_hc_or_hcth(in_dau_moi) or has_hc_or_hcth(in_don_vi_phoi_hop)
                             init_status = "Chờ Lãnh đạo phòng phân công" if is_hcth_involved else "Chuyển đơn vị khác chủ trì"
 
@@ -982,6 +996,8 @@ if cv_mode == "📥 Công văn đến":
                                 "Trạng thái xử lý": init_status,
                                 "Ghi chú tiến độ": "",
                                 "File sản phẩm CV": "",
+                                "File sản phẩm CV": "",
+                                "File đính kèm": stored_att_str,
                                 "Ý kiến duyệt của Lãnh đạo": "",
                                 "Tên file PDF": stored_pdf_name,
                                 "Người tải lên": in_nguoi_tai,
